@@ -1,0 +1,32 @@
+name: User manual
+
+on:
+  push:
+    paths: ['docs/**', 'CMakeLists.txt', '.github/workflows/manual.yml']
+  pull_request:
+    paths: ['docs/**', 'CMakeLists.txt', '.github/workflows/manual.yml']
+  workflow_dispatch:
+
+jobs:
+  pdf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pandoc/actions/setup@v1
+        with:
+          version: 3.14
+
+      - uses: typst-community/setup-typst@v4
+        with:
+          version: 0.15.1
+
+      # Only the fonts bundled with Typst are guaranteed on the runner; style.typ lists fallbacks.
+      - name: Build the manual
+        shell: pwsh
+        run: ./docs/build-manual.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RackMorph-Manual
+          path: docs/build/RackMorph-Manual.pdf

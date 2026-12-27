@@ -1,0 +1,121 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            configure: -DCMAKE_BUILD_TYPE=Release
+            targets: ''
+            pluginval: pluginval_Windows.zip
+          - name: macOS
+            os: macos-latest
+            configure: -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64
+            targets: RackMorph_AU
+            pluginval: pluginval_macOS.zip
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        env:
+          CONFIGURE: ${{ matrix.configure }}
+        run: |
+          # split on spaces only: the architecture list contains a semicolon
+          read -ra args <<< "$CONFIGURE"
+          cmake -S . -B build "${args[@]}"
+
+      - name: Build
+        run: >
+          cmake --build build --config Release --parallel
+          --target RackMorph_VST3 RackMorph_Standalone RackMorphSelfTest RackMorphSnapshot ${{ matrix.targets }}
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Collect the plug-ins
+        run: |
+          mkdir -p dist/licenses
+          out=build/RackMorph_artefacts/Release
+          cp -R "$out/VST3/RackMorph.vst3" dist/
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cp -R "$out/AU/RackMorph.component" "$out/Standalone/RackMorph.app" dist/
+            cp build/_deps/juce-src/modules/juce_audio_plugin_client/AU/AudioUnitSDK/LICENSE.txt dist/licenses/AudioUnitSDK.txt
+          else
+            cp "$out/Standalone/RackMorph.exe" dist/
+          fi
+          cp LICENSE THIRD_PARTY.md dist/
+          cp build/_deps/juce-src/LICENSE.md dist/licenses/JUCE.md
+          cp build/_deps/juce-src/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt dist/licenses/VST3-SDK.txt
+          curl -fsSL https://www.gnu.org/licenses/agpl-3.0.txt -o dist/licenses/AGPL-3.0.txt
+
+      # The macOS bundles are only ad-hoc signed (no Apple developer certificate): users have to clear the quarantine flag.
+      - name: Ad-hoc sign (macOS)
+        if: runner.os == 'macOS'
+        run: for p in dist/*.vst3 dist/*.component dist/*.app; do codesign --force --deep --sign - "$p"; done
+
+      - name: Validate the VST3 with pluginval
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/${{ matrix.pluginval }}
+          # the Windows runner's bash has no unzip
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            unzip -q pluginval.zip -d pluginval
+            exe=pluginval/pluginval.app/Contents/MacOS/pluginval
+          else
+            7z x pluginval.zip -opluginval > /dev/null
+            exe=pluginval/pluginval.exe
+          fi
+          "$exe" --strictness-level 5 --skip-gui-tests --validate-in-process --validate dist/RackMorph.vst3
+
+      - name: Validate the Audio Unit with auval
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R dist/RackMorph.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 5
+          auval -v aufx Rkmo Acht
+
+      - name: Package
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            (cd dist && zip -qry ../RackMorph-${{ matrix.name }}.zip .)
+          else
+            (cd dist && 7z a -tzip ../RackMorph-${{ matrix.name }}.zip . > /dev/null)
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RackMorph-${{ matrix.name }}
+          path: RackMorph-${{ matrix.name }}.zip
+
+  release:
+    # A pushed v* tag makes a draft release; publish it by hand after checking the downloads.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" *.zip --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes

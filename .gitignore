@@ -1,0 +1,6 @@
+build/
+.vs/
+*.user
+docs/build/
+docs/manual/_manual.typ
+.DS_Store

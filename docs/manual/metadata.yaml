@@ -1,0 +1,10 @@
+---
+title: "RackMorph"
+subtitle: "Automation made easy – User Manual"
+author: "Achtpoot Audio"
+# `version` and `date` are filled in by docs/build-manual.ps1 (version from CMakeLists.txt).
+toc: true
+toc-depth: 2
+number-sections: true
+lang: en
+---
