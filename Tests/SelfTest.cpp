@@ -807,6 +807,61 @@ int main()
         check (lowOff < -6.0 && lowOn > -0.5, "sidechain high-pass: a 60 Hz tone no longer triggers the compressor", lowOn);
         check (std::abs (highOn - highOff) < 0.3, "sidechain high-pass: highs are compressed as before", highOn - highOff);
     }
+    // ---- 3t. the Dynamics section morphs, locks and switches off without jumps ----------------------------
+    {
+        auto setComp = [] (RackMorphProcessor& p, int slot, float thr, float ratio, float att, float rel, float sc)
+        {
+            p.setSlotParam (slot, rm::CompThresh, thr); p.setSlotParam (slot, rm::CompRatio, ratio);
+            p.setSlotParam (slot, rm::CompAttack, att); p.setSlotParam (slot, rm::CompRelease, rel); p.setSlotParam (slot, rm::CompScHp, sc);
+        };
+        // half way between two slots sounds like one slot with the half-way settings
+        auto level = [&] (bool morph, bool lock, double freq)
+        {
+            RackMorphProcessor p; FakeHead head; p.setPlayHead (&head); p.prepareToPlay (kSr, kBlock);
+            setComp (p, 1, -12.f, 2.f, 10.f, 100.f, 0.f);
+            setComp (p, 2, -36.f, 8.f, 30.f, 300.f, 200.f);
+            setComp (p, 3, -24.f, 5.f, 20.f, 200.f, 100.f);
+            if (morph) { p.addNode (0.0, 1); p.addNode (16.0, 2); if (lock) p.setParamValue ("LockDynamics", 1.f); }
+            else       p.setParamValue ("FollowTimeline", 0.f);
+            p.setParamValue ("ActiveSlot", morph ? 1.f : 3.f);
+            head.ppq = 8.0;
+            auto r = run (p, 200, 0.3, &head, 1.0e-7, freq);
+            p.setPlayHead (nullptr);
+            return 20.0 * std::log10 (r.rmsOut / r.rmsIn);
+        };
+        for (double f : { 100.0, 1000.0 })
+        {
+            const double d = level (true, false, f) - level (false, false, f);
+            check (std::abs (d) < 0.2, "morph: compressor and SC HP half way equal the half-way settings", d);
+        }
+        check (std::abs (level (true, true, 1000.0) - level (true, false, 1000.0)) > 0.5, "lock dynamics: holds the active slot's compressor");
+
+        // Switching from a compressing slot to one without compression: the level must glide, never jump.
+        // Largest change between neighbouring 1 ms cycle peaks of a 1 kHz tone, in dB.
+        for (int how = 0; how < 3; ++how)   // to Off, to a bypassed section, and from Off back to compressing
+        {
+            RackMorphProcessor p; p.prepareToPlay (kSr, kBlock); p.setParamValue ("FollowTimeline", 0.f); p.setParamValue ("MorphGlide", 0.f);
+            setComp (p, 1, -30.f, 4.f, 20.f, 500.f, 0.f);
+            if (how == 1) { setComp (p, 2, -30.f, 4.f, 20.f, 500.f, 0.f); p.setSectionBypass (2, rm::SecDyn, true); }
+            const int from = how == 2 ? 2 : 1, to = how == 2 ? 1 : 2;
+            p.setParamValue ("ActiveSlot", (float) from);
+            juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; long n = 0; double last = 0, worst = 0;
+            for (int b = 0; b < 200; ++b)
+            {
+                if (b == 100) p.setParamValue ("ActiveSlot", (float) to);
+                for (int i = 0; i < kBlock; ++i, ++n) { const float v = (float) (0.3 * std::sin (2.0 * juce::MathConstants<double>::pi * (double) n / 48.0)); buf.setSample (0, i, v); buf.setSample (1, i, v); }
+                p.processBlock (buf, midi);
+                for (int c = 0; c < kBlock; c += 48)
+                {
+                    double pk = 0; for (int i = c; i < c + 48; ++i) pk = std::max (pk, (double) std::abs (buf.getSample (0, i)));
+                    if (b >= 60) worst = std::max (worst, std::abs (20.0 * std::log10 (pk / last)));
+                    last = pk;
+                }
+            }
+            const char* what[3] = { "compressor to Off: no jump in level", "compressor to a bypassed section: no jump in level", "Off to compressor: no jump in level" };
+            check (worst < 1.5, what[how], worst);
+        }
+    }
     // ---- 4. timeline evaluation (pure function) -------------------------------------------
     {
         rm::ProjectState ps;

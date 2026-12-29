@@ -440,7 +440,7 @@ void RackMorphProcessor::prepareToPlay (double sampleRate, int)
     for (auto& d : dly) d.prepare (sr, 6.5);
     mod.prepare (sr);
     comp.grDb = 0.f; compDrv.prepare (sr);
-    stripComp.grDb = 0.f; dynGrDb = 0.f; prevIn = dsp::dbToLin (pIn->load());
+    stripComp.grDb = 0.f; compMakeDb = 0.f; dynGrDb = 0.f; prevIn = dsp::dbToLin (pIn->load());
     monoAp.reset(); monoHp1.reset(); monoHp2.reset(); lastMono = -1.f;
     sat.prepare (sr);
     for (auto* b : { &hp1, &hp2, &lp1, &lp2, &eqLow, &eqLm, &eqHm, &eqHigh, &eqLowPeak, &eqHighPeak, &scHp }) b->reset();
@@ -626,8 +626,7 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
         const float cAtk = std::exp (-1.f / (cur[CompAttack] * 0.001f * (float) sr));
         const float cRel = std::exp (-1.f / (cur[CompRelease] * 0.001f * (float) sr));
         const float knee = juce::jmin (6.f, -2.f * thr);   // shrinks to nothing as the threshold reaches "off"
-        const float makeUp = pAutoGain->load() > 0.5f ? dsp::dbToLin (compMakeUpDb (thr, ratio)) : 1.f;
-        if (! compOn) stripComp.grDb = 0.f;
+        const float makeTarget = compOn && pAutoGain->load() > 0.5f ? compMakeUpDb (thr, ratio) : 0.f;
         const float scAmt = juce::jlimit (0.f, 1.f, cur[CompScHp] / 20.f);   // detector high-pass, fading in over the first 20 Hz
 
         const float hpOn = hpfAmount (std::exp ((double) cur[HpfFreq])), lpOn = lpfAmount (std::exp ((double) cur[LpfFreq]));
@@ -658,11 +657,15 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
             }
             // the detector's own copy of the signal; the filter always runs so that it can be switched in without a jump
             const float hpL = scHp.process (0, L[i]), hpR = scHp.process (1, R[i]);
-            if (compOn)
+            // switched off (or morphed to Off) the compressor lets go at its release time, and the make-up leaves along with it
+            if (compOn || stripComp.grDb < -0.01f || compMakeDb > 0.01f)
             {
-                const float g = stripComp.process (L[i] + (hpL - L[i]) * scAmt, R[i] + (hpR - R[i]) * scAmt, thr, ratio, cAtk, cRel, knee) * makeUp;
+                compMakeDb += (1.f - (makeTarget > compMakeDb ? cAtk : cRel)) * (makeTarget - compMakeDb);
+                const float g = stripComp.process (L[i] + (hpL - L[i]) * scAmt, R[i] + (hpR - R[i]) * scAmt,
+                                                   compOn ? thr : 100.f, ratio, cAtk, cRel, compOn ? knee : 0.f) * dsp::dbToLin (compMakeDb);
                 L[i] *= g; R[i] *= g;
             }
+            else { stripComp.grDb = 0.f; compMakeDb = 0.f; }
         }
 
         // control values (ramped across the sub-block)

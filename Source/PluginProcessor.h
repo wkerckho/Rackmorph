@@ -138,6 +138,7 @@ private:
     rm::dsp::Biquad loPre, loPost;      // "Low Keep": inverse low shelves around the drive shaper
     float lastLoKeep = -1.f;
     rm::dsp::StereoComp stripComp;      // the strip compressor (the Crush Comp bus has its own)
+    float compMakeDb = 0.f;   // strip compressor make-up, moving with the same attack and release as its gain reduction
     rm::dsp::Biquad monoAp, monoHp1, monoHp2;   // "Mono Bass"
     float lastMono = -1.f;
 
