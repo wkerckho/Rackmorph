@@ -26,6 +26,11 @@ struct BiquadCoefs
         const double w = 2 * kPi * f / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
         return make ((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al);
     }
+    static BiquadCoefs allpass (double sr, double f, double q)
+    {
+        const double w = 2 * kPi * f / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
+        return make (1 - al, -2 * c, 1 + al, 1 + al, -2 * c, 1 - al);
+    }
     static BiquadCoefs peaking (double sr, double f, double gainDb, double q)
     {
         const double A = std::pow (10.0, gainDb / 40), w = 2 * kPi * f / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
@@ -151,6 +156,7 @@ struct Reverb
         kPre = (float) (1.0 - std::exp (-1.0 / (0.05 * sr)));
         duckStep = (float) (1.0 / (0.030 * sr));
         setParams (1, 2.5f, 0.f, 0.5f, 0.5f, 20.f);
+        first = true;   // those were placeholders: the first real settings apply at once, without a mode cross-fade
     }
 
     // clears every tail (no allocation, safe on the audio thread)
@@ -393,11 +399,11 @@ private:
 struct StereoComp
 {
     float grDb = 0.f;
-    float process (float l, float r, float thresh, float ratio, float atk, float rel) noexcept
+    float process (float l, float r, float thresh, float ratio, float atk, float rel, float knee = 6.f) noexcept
     {
         const float lvl = std::max (std::abs (l), std::abs (r));
         const float db = 20.f * std::log10 (std::max (lvl, 1e-6f));
-        const float over = db - thresh, knee = 6.f;
+        const float over = db - thresh;
         float outDb;
         if (2.f * over < -knee) outDb = db;
         else if (2.f * std::abs (over) <= knee) outDb = db + (1.f / ratio - 1.f) * (over + knee * 0.5f) * (over + knee * 0.5f) / (2.f * knee);

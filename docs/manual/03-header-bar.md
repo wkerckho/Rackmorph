@@ -17,19 +17,27 @@ The active slot is set by the speaker button of a slot card, by the **DRY** butt
 
 ## Dry
 
-**DRY** switches to manual mode and selects the neutral strip: no filtering, EQ, drive or sends. The [master Mix and Output](#glide-mix-and-output) still apply.
+**DRY** switches to manual mode and selects the neutral strip: no filtering, EQ, compression, drive or sends. [Input, Mix and Output](#input-glide-mix-and-output) still apply.
 
 ## Auto-Gain
 
-With **AUTO-GAIN** on, RackMorph lowers the level of a strip when its EQ boosts or its drive make it louder, and raises it when EQ cuts make it quieter. The correction stays between -12 and +6 dB. It is an estimate from the settings, not a loudness measurement; use **Trim** to fine-tune a slot.
+With **AUTO-GAIN** on (default), RackMorph compensates the level that the drive and the compressors add or remove:
 
-## Glide, Mix and Output
+- the **Drive** of the strip, for each of the three types, so that a signal around -18 dBFS RMS keeps its level;
+- the make-up gain of the [strip compressor](05-channel-strip.md#dynamics) and of [Crush Comp](06-fx-buses.md#crush-comp).
 
+The EQ and filters are never compensated: a boost is as loud as you make it. Saturation and compression depend on how loud the signal is, so louder or quieter material is matched less closely. Set **Input** first, and use the **Fader** to fine-tune a slot.
+
+The level matching of the Grit Bus and of the Crush Comp **Drive** is part of those effects and stays on.
+
+## Input, Glide, Mix and Output
+
+- **Input** trims the level going into RackMorph, from -24 to +24 dB. It is one setting for all slots and does not morph. Set it first, so that the drive and compressor thresholds respond the same way in every slot.
 - **Glide** (0 ms to 2 s, default 25 ms) is the time constant with which the strip moves to new settings. It softens hard switches between slots and also applies while you turn knobs or follow the timeline. Long glide times make the strip lag behind the timeline.
 - **Mix** blends between the unprocessed input (0 %) and RackMorph (100 %).
 - **Output** sets the final level, from -24 to +12 dB.
 
-> **Warning:** The output is clipped at 0 dBFS. Watch the meters on the right: they turn amber above -9 dB and red above -1 dB.
+> **Note:** RackMorph does not clip its output. Watch the meters on the right: they turn amber above -9 dB and red above -1 dB.
 
 ## OS (oversampling)
 
@@ -37,4 +45,4 @@ With **AUTO-GAIN** on, RackMorph lowers the level of a strip when its EQ boosts 
 
 ## Window size
 
-Drag the corner at the bottom right to resize the window, between 640 × 480 and 1920 × 1440. The size is saved with your project.
+Drag the corner at the bottom right to resize the window, between 755 × 480 and 2266 × 1440. The size is saved with your project.

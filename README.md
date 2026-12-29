@@ -4,7 +4,7 @@
 
 Instead of drawing dozens of automation lanes, set up to eight complete channel strips and sequence or blend between them.
 
-* **Eight slots**, each with a filter, a four-band EQ, drive (console, tape or tube), width, pan, trim and a mixer.
+* **Eight slots**, each with a filter, a four-band EQ, compressor, drive (console, tape or tube), width, mono bass, pan and a mixer with a fader.
 * **A DAW-synced timeline** with step, linear and curved transitions, section markers and per-section locks.
 * **Seven shared effect buses**: two delays, two reverbs, modulation, a parallel compressor and a parallel saturator.
 

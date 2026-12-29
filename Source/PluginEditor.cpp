@@ -18,10 +18,11 @@ RackMorphEditor::RackMorphEditor (RackMorphProcessor& p)
     content.addChildComponent (adv);
     inspector.onAdvFx = [this] { adv.setVisible (true); adv.toFront (false); };
     setResizable (true, true);                       // adds the drag-to-resize corner
-    setResizeLimits (640, 480, 1920, 1440);
-    getConstrainer()->setFixedAspectRatio (800.0 / 600.0);
-    const int w = juce::jlimit (640, 1920, savedWidth);   // remembered between editor openings / plug-in switches
-    setSize (w, juce::roundToInt (w * 0.75));   // after all children exist: triggers resized()
+    constexpr int dw = RackMorphProcessor::kDesignW, dh = RackMorphProcessor::kDesignH;
+    setResizeLimits (RackMorphProcessor::kMinEditorW, 480, RackMorphProcessor::kMaxEditorW, 1440);
+    getConstrainer()->setFixedAspectRatio ((double) dw / dh);
+    const int w = juce::jlimit (RackMorphProcessor::kMinEditorW, RackMorphProcessor::kMaxEditorW, savedWidth);   // remembered between editor openings / plug-in switches
+    setSize (w, juce::roundToInt ((double) w * dh / dw));   // after all children exist: triggers resized()
 
     sizeTracking = true;
     proc.editorWidth = w;
@@ -46,17 +47,18 @@ void RackMorphEditor::resized()
 {
     if (getWidth() < 64 || getHeight() < 48) return;   // hosts may collapse the view while closing it; never build a degenerate transform
 
-    header.setBounds (4, 2, 792, 44);
-    const int cw = 95, gap = 4, x0 = 6;
+    constexpr int dw = RackMorphProcessor::kDesignW, dh = RackMorphProcessor::kDesignH;
+    header.setBounds (4, 2, dw - 8, 44);
+    const int cw = 113, gap = 4, x0 = 6;
     for (int i = 0; i < 8; ++i)
         cards[(size_t) i]->setBounds (x0 + i * (cw + gap), 50, cw, 134);
-    inspector.setBounds (0, 188, 800, 208);
-    timeline.setBounds (4, 402, 792, 192);
-    adv.setBounds (0, 0, 800, 600);
+    inspector.setBounds (0, 188, dw, 208);
+    timeline.setBounds (4, 402, dw - 8, 192);
+    adv.setBounds (0, 0, dw, dh);
 
-    content.setBounds (0, 0, 800, 600);
-    content.setTransform (juce::AffineTransform::scale ((float) getWidth() / 800.0f));
-    if (sizeTracking) proc.editorWidth = juce::jlimit (640, 1920, getWidth());
+    content.setBounds (0, 0, dw, dh);
+    content.setTransform (juce::AffineTransform::scale ((float) getWidth() / (float) dw));
+    if (sizeTracking) proc.editorWidth = juce::jlimit (RackMorphProcessor::kMinEditorW, RackMorphProcessor::kMaxEditorW, getWidth());
 }
 
 void RackMorphEditor::changeListenerCallback (juce::ChangeBroadcaster*) { refreshAll(); }

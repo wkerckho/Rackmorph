@@ -12,8 +12,9 @@ Each slot is one channel strip:
 
 - a **filter** (high-pass and low-pass, or band-pass),
 - a four-band **EQ**,
-- **drive** with three characters, stereo width, pan and trim,
-- a **mixer** with the direct signal and seven effect sends.
+- a **compressor**,
+- **drive** with three characters, stereo width, mono bass and pan,
+- a **mixer** with the channel fader and seven effect sends.
 
 The seven effect buses are shared by all slots: two delays, two reverbs, a modulation unit, a parallel compressor and a parallel saturator.
 

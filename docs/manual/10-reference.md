@@ -7,8 +7,8 @@ Saved per slot; not available as host automation.
 | Control | Range | Default |
 | --- | --- | --- |
 | Filter mode | HP + LP, Bandpass | HP + LP |
-| HPF | 20 Hz – 2 kHz | 20 Hz |
-| LPF | 500 Hz – 20 kHz | 20 kHz |
+| HPF | 20 Hz (Off) – 2 kHz | Off |
+| LPF | 500 Hz – 20 kHz (Off) | Off |
 | HP Q, LP Q | 0.5 – 6 | 0.71 |
 | Center (bandpass) | 50 Hz – 8 kHz | 1 kHz |
 | Q (bandpass) | 0.3 – 8 | 0.7 |
@@ -24,10 +24,16 @@ Saved per slot; not available as host automation.
 | Low Keep | off, on | off |
 | Width | 0 – 200 % | 100 % |
 | Pan | L100 – R100 | centre |
-| Trim | -12 – +12 dB | 0 dB |
-| Out | 0 – 100 % | 100 % |
+| Mono Bass | Off, 20 – 300 Hz | Off |
+| LF, HF shape | shelf, bell | shelf |
+| Comp Thresh | -48 – 0 dB (0 = off) | 0 dB |
+| Comp Ratio | 1:1 – 20:1 | 4:1 |
+| Comp Attack | 0.1 – 100 ms | 20 ms |
+| Comp Release | 10 ms – 1 s | 120 ms |
+| Comp SC HP | Off, 20 – 500 Hz | Off |
+| Fader | -inf, -60 – +10 dB | 0 dB |
 | Sends (seven) | 0 – 100 % | 0 % |
-| Send taps | IN, FLT, EQ, OUT | OUT |
+| Send taps | IN, FLT, EQ, PRE, POST | POST |
 
 ## Global parameters
 
@@ -40,10 +46,11 @@ Available as host automation.
 | Morph Glide | 0 – 2000 ms | 25 ms |
 | Auto Gain | off, on | on |
 | Master Mix | 0 – 100 % | 100 % |
+| Input Gain | -24 – +24 dB | 0 dB |
 | Output Gain | -24 – +12 dB | 0 dB |
 | Oversampling | Off, 2x, 4x | 2x |
-| Lock Filter, Lock EQ, Lock Drive, Lock Stereo, Lock Sends | off, on | off |
-| Mute and Solo for Out, Rev, Dly, Mod, Cmp, Grit, RevB, DlyB | off, on | off |
+| Lock Filter, Lock EQ, Lock Dynamics, Lock Drive, Lock Stereo, Lock Sends | off, on | off |
+| Mute and Solo for Out (the fader), Rev, Dly, Mod, Cmp, Grit, RevB, DlyB | off, on | off |
 
 The **Output** panel's lock button sets **Lock Drive** and **Lock Stereo** together.
 

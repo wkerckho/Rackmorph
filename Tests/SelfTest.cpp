@@ -29,6 +29,13 @@ constexpr int kBlock = 480;
 // Runs `blocks` blocks of a 1 kHz sine through the processor, returns RMS of the second half (L) and tracks finiteness.
 struct RunResult { double rmsIn = 0, rmsOut = 0, peak = 0; bool finite = true; };
 
+// Fader all the way down and every send tapped before it: only the FX returns are heard.
+void wetOnly (RackMorphProcessor& p)
+{
+    p.setSlotParam (1, rm::Level, rm::kFaderOffDb);
+    for (int bus = 0; bus < rm::kNumFxBuses; ++bus) p.setSlotParam (1, rm::tapParam (bus), 3.f);
+}
+
 RunResult run (RackMorphProcessor& p, int blocks, double amp = 0.3, FakeHead* head = nullptr, double ppqPerBlock = 0.0, double freq = 1000.0)
 {
     RunResult r; double sIn = 0, sOut = 0; long cnt = 0; double ph = 0;
@@ -125,6 +132,7 @@ int main()
         for (int type = 0; type < 3; ++type)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
+            p.setParamValue ("AutoGain", 0.f);   // the shapers themselves are compared
             p.setSlotParam (1, rm::Drive, (float) d); p.setSlotParam (1, rm::DriveType, (float) type);
             auto r = run (p, 80, 0.3);
             dB[type] = 20.0 * std::log10 (r.rmsOut / r.rmsIn);
@@ -159,12 +167,12 @@ int main()
     // ---- 3d. per-slot Direct level and per-bus send taps ------------------------------------------------------
     {
         RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
-        p.setSlotParam (1, rm::Direct, 0.f);                       // nothing but sends -> silence when no send is open
+        wetOnly (p);                       // nothing but sends -> silence when no send is open
         auto r = run (p, 60);
-        check (r.finite && r.rmsOut < 1e-4, "direct 0%, no sends: silent", r.rmsOut);
+        check (r.finite && r.rmsOut < 1e-4, "fader off, no sends: silent", r.rmsOut);
         p.setSlotParam (1, rm::SendDelay, 100.f);                  // delay return only
         r = run (p, 200);
-        check (r.finite && r.rmsOut > 0.01 && r.rmsOut < r.rmsIn * 2.0, "direct 0% + delay send: only the echo is heard", r.rmsOut);
+        check (r.finite && r.rmsOut > 0.01 && r.rmsOut < r.rmsIn * 2.0, "fader off + delay send: only the echo is heard", r.rmsOut);
     }
     {
         // a send tapped at the input must not hear the drive; tapped post-output it does
@@ -172,21 +180,21 @@ int main()
         for (int tap = 0; tap < 2; ++tap)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
-            p.setSlotParam (1, rm::Drive, 100.f); p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendSat, 100.f);
-            p.setSlotParam (1, rm::TapSat, tap == 0 ? 0.f : 3.f);
+            p.setSlotParam (1, rm::Drive, 100.f); wetOnly (p); p.setSlotParam (1, rm::SendSat, 100.f);
+            p.setSlotParam (1, rm::TapSat, tap == 0 ? 0.f : 3.f);   // input or pre-fader
             auto r = run (p, 120);
             check (r.finite, "tap test finite");
             level[tap] = r.rmsOut;
         }
-        check (std::abs (level[0] - level[1]) > 0.05 * level[1], "send tap: input tap and post-output tap give different signals", level[0] / level[1]);
+        check (std::abs (level[0] - level[1]) > 0.05 * level[1], "send tap: input tap and pre-fader tap give different signals", level[0] / level[1]);
     }
     {
         // tap values survive a state round-trip
         RackMorphProcessor a; a.prepareToPlay (kSr, kBlock);
-        a.setSlotParam (2, rm::TapDelay, 1.f); a.setSlotParam (2, rm::Direct, 30.f);
+        a.setSlotParam (2, rm::TapDelay, 1.f); a.setSlotParam (2, rm::Level, -9.f);
         juce::MemoryBlock mb; a.getStateInformation (mb);
         RackMorphProcessor b; b.prepareToPlay (kSr, kBlock); b.setStateInformation (mb.getData(), (int) mb.getSize());
-        check (b.project.slots[2].v[rm::TapDelay] == 1.f && std::abs (b.project.slots[2].v[rm::Direct] - 30.f) < 1e-4f, "state: direct + tap");
+        check (b.project.slots[2].v[rm::TapDelay] == 1.f && std::abs (b.project.slots[2].v[rm::Level] + 9.f) < 1e-4f, "state: fader + tap");
     }    // ---- 3e. mixer mute / solo ---------------------------------------------------------------------------------
     {
         RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
@@ -215,7 +223,7 @@ int main()
         auto compBus = [&] (double drive, double outDb, double amp)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
-            p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendComp, 100.f);
+            wetOnly (p); p.setSlotParam (1, rm::SendComp, 100.f);
             p.setParamValue ("FXCompThresh", 0.f);          // above the signal: no gain reduction, isolates drive / output
             p.setParamValue ("FXCompDrive", (float) drive); p.setParamValue ("FXCompOutput", (float) outDb);
             return run (p, 80, amp);
@@ -235,7 +243,7 @@ int main()
         auto grit = [&] (int flavor, double drive, double focus, double tilt, double amp, double freq, int blocks = 80)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
-            p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendSat, 100.f);
+            wetOnly (p); p.setSlotParam (1, rm::SendSat, 100.f);
             p.setParamValue ("FXSatFlavor", (float) flavor); p.setParamValue ("FXSatDrive", (float) drive);
             p.setParamValue ("FXSatFocus", (float) focus);   p.setParamValue ("FXSatTilt", (float) tilt);
             return run (p, blocks, amp, nullptr, 0.0, freq);
@@ -256,7 +264,7 @@ int main()
         for (int f = 0; f < 4; ++f)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
-            p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendSat, 100.f);
+            wetOnly (p); p.setSlotParam (1, rm::SendSat, 100.f);
             p.setParamValue ("FXSatFlavor", (float) f); p.setParamValue ("FXSatDrive", 40.f);
             juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi;
             std::vector<double> cap; double ph = 0;
@@ -292,7 +300,7 @@ int main()
         // 5. switching flavour while running stays finite and bounded
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
-            p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendSat, 100.f); p.setParamValue ("FXSatDrive", 90.f);
+            wetOnly (p); p.setSlotParam (1, rm::SendSat, 100.f); p.setParamValue ("FXSatDrive", 90.f);
             bool ok = true; double pk = 0;
             for (int f = 0; f < 8; ++f)
             {
@@ -309,7 +317,7 @@ int main()
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
             p.setParamValue ("Oversampling", 0.f);                   // no oversampling latency: echoes land exactly where expected
-            p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendDelay, 100.f);
+            wetOnly (p); p.setSlotParam (1, rm::SendDelay, 100.f);
             p.setParamValue ("FXDelayLoCut", 20.f); p.setParamValue ("FXDelayHiCut", 20000.f);
             setup (p);
             Cap c; juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; long n = 0;
@@ -411,7 +419,7 @@ int main()
         // changing the time while running is smooth (finite, bounded)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
-            p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendDelay, 100.f); p.setParamValue ("FXDelaySync", 0.f);
+            wetOnly (p); p.setSlotParam (1, rm::SendDelay, 100.f); p.setParamValue ("FXDelaySync", 0.f);
             bool ok = true; double pk = 0;
             for (int k = 0; k < 10; ++k) { p.setParamValue ("FXDelayTime", k % 2 ? 40.f : 900.f); auto r = run (p, 8, 0.3); ok = ok && r.finite; pk = std::max (pk, r.peak); }
             check (ok && pk <= 1.0, "delay: time changes while running stay finite and bounded", pk);
@@ -422,7 +430,7 @@ int main()
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
             p.setParamValue ("Oversampling", 0.f);
-            p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendReverb, 100.f);
+            wetOnly (p); p.setSlotParam (1, rm::SendReverb, 100.f);
             setup (p);
             std::vector<float> out; juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; long n = 0;
             for (int b = 0; b < blocks; ++b)
@@ -466,7 +474,7 @@ int main()
         // low cut removes low-frequency energy of the tail
         auto flat = revRun ([] (RackMorphProcessor& p) { p.setParamValue ("FXReverbLoCut", 20.f); }, 100);
         auto cut  = revRun ([] (RackMorphProcessor& p) { p.setParamValue ("FXReverbLoCut", 1000.f); }, 100);
-        check (rmsDb (cut, 0.0, 1.0) < rmsDb (flat, 0.0, 1.0) - 2.0, "reverb: low cut reduces tail energy");
+        check (rmsDb (cut, 0.4, 1.0) < rmsDb (flat, 0.4, 1.0) - 2.0, "reverb: low cut reduces tail energy");
         // mode changes mid-tail and extremes stay finite / bounded
         bool ok = true; double pk = 0;
         auto sw = revRun ([] (RackMorphProcessor& p) { p.setParamValue ("FXReverbDecay", 20.f); p.setParamValue ("FXReverbSize", 100.f); }, 300,
@@ -476,11 +484,11 @@ int main()
     }
     // ---- 3j. Modulation bus ------------------------------------------------------------------------------
     {
-        auto modRun = [&] (std::function<void (RackMorphProcessor&)> setup, float direct, int blocks, std::function<void (RackMorphProcessor&, int)> perBlock = nullptr)
+        auto modRun = [&] (std::function<void (RackMorphProcessor&)> setup, bool direct, int blocks, std::function<void (RackMorphProcessor&, int)> perBlock = nullptr)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
             p.setParamValue ("Oversampling", 0.f);
-            p.setSlotParam (1, rm::Direct, direct); p.setSlotParam (1, rm::SendMod, 100.f);
+            if (direct) p.setSlotParam (1, rm::Level, 0.f); else wetOnly (p); p.setSlotParam (1, rm::SendMod, 100.f);
             setup (p);
             std::vector<float> out; juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; long n = 0;
             for (int b = 0; b < blocks; ++b)
@@ -495,7 +503,7 @@ int main()
         const char* names[6] = { "chorus", "flanger", "phaser", "vibrato", "tremolo", "auto-pan" };
         for (int m = 0; m < 6; ++m)
         {
-            auto v = modRun ([m] (RackMorphProcessor& p) { p.setParamValue ("FXModMode", (float) m); p.setParamValue ("FXModDepth", 100.f); p.setParamValue ("FXModAmount", 100.f); }, m >= 4 ? 100.f : 0.f, 200);
+            auto v = modRun ([m] (RackMorphProcessor& p) { p.setParamValue ("FXModMode", (float) m); p.setParamValue ("FXModDepth", 100.f); p.setParamValue ("FXModAmount", 100.f); }, m >= 4, 200);
             bool ok = true; double pk = 0, e = 0;
             for (size_t i = 0; i < v.size(); ++i) { ok = ok && std::isfinite (v[i]); pk = std::max (pk, (double) std::abs (v[i])); if (i > v.size() / 2) e += (double) v[i] * v[i]; }
             check (ok && pk < 1.0 && e > 1e-3, (juce::String ("modulation: ") + names[m] + " produces bounded output at max depth / amount").toRawUTF8(), pk);
@@ -504,7 +512,7 @@ int main()
         auto cyclesPerSec = [&] (bool sync)
         {
             auto v = modRun ([sync] (RackMorphProcessor& p) { p.setParamValue ("FXModMode", 4.f); p.setParamValue ("FXModDepth", 100.f); p.setParamValue ("FXModAmount", 0.f);
-                                                               p.setParamValue ("FXModSync", sync ? 1.f : 0.f); p.setParamValue ("FXModDiv", 8.f); p.setParamValue ("FXModRate", 5.f); }, 100.f, 400);
+                                                               p.setParamValue ("FXModSync", sync ? 1.f : 0.f); p.setParamValue ("FXModDiv", 8.f); p.setParamValue ("FXModRate", 5.f); }, true, 400);
             std::vector<double> env; for (size_t i = 0; i + 480 <= v.size(); i += 480) { double s = 0; for (size_t k = 0; k < 480; ++k) s += (double) v[i + k] * v[i + k]; env.push_back (std::sqrt (s / 480)); }
             double mn = 1e9, mx = 0; for (double x : env) { mn = std::min (mn, x); mx = std::max (mx, x); }
             int up = 0; const double mid = 0.5 * (mn + mx);
@@ -516,12 +524,12 @@ int main()
         check (std::abs (fr.first - 5.0) < 0.6, "modulation: free rate 5 Hz gives a 5 Hz LFO", fr.first);
         check (sy.second > 2.0, "modulation: tremolo at full depth modulates the level strongly", sy.second);
         // depth 0 tremolo adds nothing
-        auto flatT = modRun ([] (RackMorphProcessor& p) { p.setParamValue ("FXModMode", 4.f); p.setParamValue ("FXModDepth", 0.f); }, 100.f, 100);
+        auto flatT = modRun ([] (RackMorphProcessor& p) { p.setParamValue ("FXModMode", 4.f); p.setParamValue ("FXModDepth", 0.f); }, true, 100);
         double mn = 1e9, mx = 0; for (size_t i = flatT.size() / 2; i < flatT.size(); ++i) { mn = std::min (mn, (double) std::abs (flatT[i])); mx = std::max (mx, (double) std::abs (flatT[i])); }
         check (mx < 0.31 && mx > 0.29, "modulation: tremolo depth 0 leaves the signal untouched", mx);
         // mode switching while running stays bounded
         bool ok = true; double pk = 0;
-        auto sw = modRun ([] (RackMorphProcessor& p) { p.setParamValue ("FXModDepth", 100.f); p.setParamValue ("FXModAmount", 100.f); }, 100.f, 300,
+        auto sw = modRun ([] (RackMorphProcessor& p) { p.setParamValue ("FXModDepth", 100.f); p.setParamValue ("FXModAmount", 100.f); }, true, 300,
                          [] (RackMorphProcessor& p, int b) { if (b % 6 == 0) p.setParamValue ("FXModMode", (float) ((b / 6) % 6)); });
         for (float s : sw) { ok = ok && std::isfinite (s); pk = std::max (pk, (double) std::abs (s)); }
         check (ok && pk < 1.0, "modulation: mode switching stays finite and bounded", pk);
@@ -531,7 +539,7 @@ int main()
         auto lr = [&] (int mode)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock); p.setParamValue ("Oversampling", 0.f);
-            p.setSlotParam (1, rm::Direct, 100.f); p.setSlotParam (1, rm::SendMod, 100.f);
+            p.setSlotParam (1, rm::Level, 0.f); p.setSlotParam (1, rm::SendMod, 100.f);
             p.setParamValue ("FXModMode", (float) mode); p.setParamValue ("FXModDepth", 100.f); p.setParamValue ("FXModAmount", 0.f); p.setParamValue ("FXModRate", 2.f);
             juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; long n = 0;
             double sl = 0, sr2 = 0, sll = 0, srr = 0, minP = 1e9, maxP = 0;
@@ -559,7 +567,7 @@ int main()
         auto runImp = [&] (std::function<void (RackMorphProcessor&)> setup, int blocks)
         {
             RackMorphProcessor p; p.prepareToPlay (kSr, kBlock); p.setParamValue ("Oversampling", 0.f);
-            p.setSlotParam (1, rm::Direct, 0.f);
+            wetOnly (p);
             setup (p);
             std::vector<float> out; juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; long n = 0;
             for (int b = 0; b < blocks; ++b)
@@ -616,7 +624,7 @@ int main()
             }
         } ph;
         RackMorphProcessor p; p.setPlayHead (&ph); p.prepareToPlay (kSr, kBlock); p.setParamValue ("Oversampling", 0.f);
-        p.setSlotParam (1, rm::Direct, 100.f); p.setSlotParam (1, rm::SendDelay, 100.f); p.setSlotParam (1, rm::SendReverb, 100.f);
+        p.setSlotParam (1, rm::Level, 0.f); p.setSlotParam (1, rm::SendDelay, 100.f); p.setSlotParam (1, rm::SendReverb, 100.f);
         p.setParamValue ("FXDelayFB", 90.f); p.setParamValue ("FXDelayLoCut", 20.f); p.setParamValue ("FXDelayHiCut", 20000.f);
         juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; long n = 0;
         auto block = [&] (bool loud) { for (int i = 0; i < kBlock; ++i, ++n) { const float s = loud ? 0.4f * (float) std::sin (0.05 * (double) n) : 0.f; buf.setSample (0, i, s); buf.setSample (1, i, s); } p.processBlock (buf, midi); };
@@ -639,7 +647,7 @@ int main()
         } ph;
         RackMorphProcessor p; p.setPlayHead (&ph); p.prepareToPlay (kSr, kBlock); p.setParamValue ("Oversampling", 0.f);
         p.setParamValue ("FollowTimeline", 1.f);
-        p.setSlotParam (1, rm::Direct, 0.f); p.setSlotParam (1, rm::SendDelay, 100.f); p.setSlotParam (1, rm::SendReverb, 100.f);
+        wetOnly (p); p.setSlotParam (1, rm::SendDelay, 100.f); p.setSlotParam (1, rm::SendReverb, 100.f);
         p.addNode (0.0, 1); p.addNode (8.0, 2);                          // slot 2 is neutral: no sends
         juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; long n = 0;
         auto block = [&] { for (int i = 0; i < kBlock; ++i, ++n) { const float s = 0.3f * (float) std::sin (0.07 * (double) n); buf.setSample (0, i, s); buf.setSample (1, i, s); } p.processBlock (buf, midi); };
@@ -659,6 +667,145 @@ int main()
         (void) m0;
         std::printf ("      deviation from the dry signal after a mid-song start: %.5f\n", dev);
         check (dev < 0.02, "mid-song start on a send-free slot adds no echo or reverb", dev);
+    }
+    // ---- 3o. input trim, strip compressor, mono bass, post-fader sends, no output clipper ------------------
+    {
+        auto gainDb = [] (std::function<void (RackMorphProcessor&)> setup, double amp = 0.3, double freq = 1000.0)
+        {
+            RackMorphProcessor p; p.prepareToPlay (kSr, kBlock); setup (p);
+            auto r = run (p, 120, amp, nullptr, 0.0, freq);
+            return 20.0 * std::log10 (std::max (r.rmsOut, 1e-9) / r.rmsIn);
+        };
+        const double in6 = gainDb ([] (RackMorphProcessor& p) { p.setParamValue ("InputGain", 6.f); });
+        check (std::abs (in6 - 6.0) < 0.2, "input gain +6 dB", in6);
+        const double fdr = gainDb ([] (RackMorphProcessor& p) { p.setSlotParam (1, rm::Level, -12.f); });
+        check (std::abs (fdr + 12.0) < 0.2, "fader -12 dB", fdr);
+        const double hot = gainDb ([] (RackMorphProcessor& p) { p.setSlotParam (1, rm::Level, 10.f); }, 0.8);
+        check (std::abs (hot - 10.0) < 0.2, "no clipper: +10 dB on a hot signal stays linear", hot);
+        // -10 dBFS peak into a -30 dB threshold at 4:1 is reduced 15 dB, with 11.25 dB given back as make-up
+        const double cmp = gainDb ([] (RackMorphProcessor& p) { p.setSlotParam (1, rm::CompThresh, -30.f); p.setSlotParam (1, rm::CompRelease, 1000.f); }, 0.316);
+        check (cmp < -2.0 && cmp > -5.0, "compressor: reduces a signal above the threshold (net of make-up)", cmp);
+        const double byp = gainDb ([] (RackMorphProcessor& p) { p.setSlotParam (1, rm::CompThresh, -30.f); p.setSectionBypass (1, rm::SecDyn, true); }, 0.316);
+        check (std::abs (byp) < 0.2, "compressor: section bypass", byp);
+        // a send after the fader follows it; a send before the fader does not
+        auto send = [] (float level, int tap)
+        {
+            RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
+            p.setParamValue ("MuteOut", 1.f);
+            p.setSlotParam (1, rm::Level, level); p.setSlotParam (1, rm::SendSat, 100.f); p.setSlotParam (1, rm::TapSat, (float) tap);
+            return run (p, 120).rmsOut;
+        };
+        check (send (rm::kFaderOffDb, 4) < 1e-5 && send (rm::kFaderOffDb, 3) > 0.01 && send (-24.f, 4) < 0.5 * send (0.f, 4), "sends: post-fader follows the fader, pre-fader does not");
+        // mono bass: an out-of-phase (pure side) signal disappears below the corner and stays above it
+        auto side = [] (double freq)
+        {
+            RackMorphProcessor p; p.prepareToPlay (kSr, kBlock); p.setSlotParam (1, rm::MonoBass, 200.f);
+            juce::AudioBuffer<float> buf (2, kBlock); juce::MidiBuffer midi; double ph = 0, sum = 0;
+            for (int b = 0; b < 100; ++b)
+            {
+                for (int i = 0; i < kBlock; ++i) { const float v = (float) (0.3 * std::sin (ph)); ph += 2.0 * juce::MathConstants<double>::pi * freq / kSr; buf.setSample (0, i, v); buf.setSample (1, i, -v); }
+                p.processBlock (buf, midi);
+                if (b >= 50) for (int i = 0; i < kBlock; ++i) sum += (double) buf.getSample (0, i) * buf.getSample (0, i);
+            }
+            return std::sqrt (sum / (50.0 * kBlock)) / (0.3 / std::sqrt (2.0));
+        };
+        check (side (40.0) < 0.05 && side (2000.0) > 0.95, "mono bass: side removed below, kept above", side (40.0));
+        RackMorphProcessor a; a.setSlotParam (2, rm::CompThresh, -18.f); a.setSlotParam (2, rm::MonoBass, 90.f); a.setSectionBypass (2, rm::SecDyn, true); a.setParamValue ("InputGain", 3.f);
+        juce::MemoryBlock mb; a.getStateInformation (mb);
+        RackMorphProcessor b; b.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (b.project.slots[2].v[rm::CompThresh] == -18.f && b.project.slots[2].v[rm::MonoBass] == 90.f && b.project.slots[2].secBypass[rm::SecDyn]
+                   && std::abs (b.apvts.getRawParameterValue ("InputGain")->load() - 3.f) < 1e-3f, "state: dynamics, mono bass, input gain");
+    }
+    // ---- 3p. mono and mono -> stereo layouts -------------------------------------------------------------
+    for (int outs : { 1, 2 })
+    {
+        RackMorphProcessor p;
+        juce::AudioProcessor::BusesLayout layout;
+        layout.inputBuses.add (juce::AudioChannelSet::mono());
+        layout.outputBuses.add (outs == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo());
+        const bool accepted = p.setBusesLayout (layout);
+        p.prepareToPlay (kSr, kBlock);
+        p.setSlotParam (1, rm::Pan, -1.f);
+        juce::AudioBuffer<float> buf (outs, kBlock); juce::MidiBuffer midi; double ph = 0, l = 0, r = 0;
+        for (int b = 0; b < 100; ++b)
+        {
+            for (int i = 0; i < kBlock; ++i) { buf.setSample (0, i, (float) (0.3 * std::sin (ph))); if (outs == 2) buf.setSample (1, i, 0.9f); ph += 2.0 * juce::MathConstants<double>::pi * 1000.0 / kSr; }
+            p.processBlock (buf, midi);
+            if (b >= 50) for (int i = 0; i < kBlock; ++i) { l += std::pow (buf.getSample (0, i), 2); if (outs == 2) r += std::pow (buf.getSample (1, i), 2); }
+        }
+        const double rms = 0.3 / std::sqrt (2.0), lv = std::sqrt (l / (50.0 * kBlock)) / rms, rv = std::sqrt (r / (50.0 * kBlock)) / rms;
+        if (outs == 1) check (accepted && std::abs (lv - 1.0) < 0.03, "mono in / mono out: unity, pan ignored", lv);
+        else           check (accepted && std::abs (lv - 1.0) < 0.03 && rv < 0.01, "mono in / stereo out: pans the input, ignores channel 2", lv);
+    }
+    // ---- 3q. filters out of circuit at the end of their range; LF / HF shelf or bell ---------------------
+    {
+        auto db = [] (std::function<void (RackMorphProcessor&)> setup, double freq)
+        {
+            RackMorphProcessor p; p.prepareToPlay (kSr, kBlock); setup (p);
+            auto r = run (p, 120, 0.3, nullptr, 0.0, freq);
+            return 20.0 * std::log10 (r.rmsOut / r.rmsIn);
+        };
+        for (double f : { 20.0, 20000.0 })
+        {
+            const double flat = db ([] (RackMorphProcessor&) {}, f);
+            check (std::abs (flat) < 0.1, "neutral strip is flat at the band edges", flat);
+        }
+        const double cutLo = db ([] (RackMorphProcessor& p) { p.setSlotParam (1, rm::HpfFreq, 200.f); }, 50.0);
+        const double cutHi = db ([] (RackMorphProcessor& p) { p.setSlotParam (1, rm::LpfFreq, 2000.f); }, 8000.0);
+        check (cutLo < -18.0 && cutHi < -18.0, "high-pass and low-pass still cut when engaged", cutLo);
+        // a shelf keeps its gain far below / above the corner, a bell returns to flat
+        for (int high = 0; high < 2; ++high)
+        {
+            double g[2];
+            for (int bell = 0; bell < 2; ++bell)
+                g[bell] = db ([high, bell] (RackMorphProcessor& p)
+                {
+                    p.setParamValue ("AutoGain", 0.f);
+                    p.setSlotParam (1, high ? rm::EqHighGain : rm::EqLowGain, 12.f);
+                    p.setSlotParam (1, high ? rm::EqHighFreq : rm::EqLowFreq, high ? 3000.f : 300.f);
+                    p.setSlotParam (1, high ? rm::EqHighBell : rm::EqLowBell, (float) bell);
+                }, high ? 18000.0 : 30.0);
+            check (g[0] > 10.0 && g[1] < 3.0, high ? "HF: shelf holds the boost, bell does not" : "LF: shelf holds the boost, bell does not", g[1]);
+        }
+    }
+    // ---- 3r. Auto-Gain: drive and compressors are compensated, EQ is not; pan never boosts ----------------
+    {
+        auto db = [] (std::function<void (RackMorphProcessor&)> setup, double amp = 0.178)
+        {
+            RackMorphProcessor p; p.prepareToPlay (kSr, kBlock); setup (p);
+            auto r = run (p, 120, amp);
+            return 20.0 * std::log10 (r.rmsOut / r.rmsIn);
+        };
+        double worst = 0.0;
+        for (int type = 0; type < 3; ++type)
+            for (float d : { 10.f, 25.f, 50.f, 75.f, 100.f })
+                worst = std::max (worst, std::abs (db ([type, d] (RackMorphProcessor& p) { p.setSlotParam (1, rm::DriveType, (float) type); p.setSlotParam (1, rm::Drive, d); })));
+        check (worst < 1.0, "auto-gain: every drive setting stays within 1 dB at -18 dBFS RMS", worst);
+        const double off = db ([] (RackMorphProcessor& p) { p.setParamValue ("AutoGain", 0.f); p.setSlotParam (1, rm::Drive, 50.f); });
+        check (off > 6.0, "auto-gain off: drive is not compensated", off);
+        const double eq = db ([] (RackMorphProcessor& p) { p.setSlotParam (1, rm::EqLmFreq, 1000.f); p.setSlotParam (1, rm::EqLmGain, 6.f); });
+        check (std::abs (eq - 6.0) < 0.3, "auto-gain: an EQ boost is left alone", eq);
+        auto bus = [&] (float autoGain)
+        {
+            return db ([autoGain] (RackMorphProcessor& p) { p.setParamValue ("AutoGain", autoGain); wetOnly (p); p.setSlotParam (1, rm::SendComp, 100.f);
+                                                            p.setParamValue ("FXCompThresh", -24.f); p.setParamValue ("FXCompRatio", 4.f); });
+        };
+        check (std::abs ((bus (1.f) - bus (0.f)) - 9.0) < 0.3, "auto-gain: Crush Comp gets 9 dB make-up at -24 dB, 4:1", bus (1.f) - bus (0.f));
+        const double panned = db ([] (RackMorphProcessor& p) { p.setSlotParam (1, rm::Pan, -1.f); });
+        check (std::abs (panned) < 0.1, "pan hard left: left side unchanged", panned);
+    }
+    // ---- 3s. compressor sidechain high-pass: the detector ignores lows, the audio is not filtered ---------
+    {
+        auto reduction = [] (float scHz, double freq)
+        {
+            RackMorphProcessor p; p.prepareToPlay (kSr, kBlock); p.setParamValue ("AutoGain", 0.f);
+            p.setSlotParam (1, rm::CompThresh, -30.f); p.setSlotParam (1, rm::CompScHp, scHz);
+            auto r = run (p, 120, 0.3, nullptr, 0.0, freq);
+            return 20.0 * std::log10 (r.rmsOut / r.rmsIn);
+        };
+        const double lowOff = reduction (0.f, 60.0), lowOn = reduction (400.f, 60.0), highOff = reduction (0.f, 4000.0), highOn = reduction (400.f, 4000.0);
+        check (lowOff < -6.0 && lowOn > -0.5, "sidechain high-pass: a 60 Hz tone no longer triggers the compressor", lowOn);
+        check (std::abs (highOn - highOff) < 0.3, "sidechain high-pass: highs are compressed as before", highOn - highOff);
     }
     // ---- 4. timeline evaluation (pure function) -------------------------------------------
     {
@@ -712,7 +859,7 @@ int main()
     {
         RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
         { std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor()); std::printf ("      created\n"); }
-        { std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor()); ed->setSize (1200, 900); std::printf ("      resized\n"); }
+        { std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor()); ed->setSize (1180, 750); std::printf ("      resized\n"); }
         std::printf ("      destroyed after resize OK\n");
         { std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor()); ed->setSize (0, 0); std::printf ("      shrunk0\n"); }
         std::printf ("      destroyed after shrink OK\n");
@@ -723,10 +870,10 @@ int main()
         RackMorphProcessor p; p.prepareToPlay (kSr, kBlock);
         {
             std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
-            check (ed->getWidth() == 800 && ed->getHeight() == 600, "editor: opens at 800x600", ed->getWidth() * 10000.0 + ed->getHeight());
+            check (ed->getWidth() == 944 && ed->getHeight() == 600, "editor: opens at 944x600", ed->getWidth() * 10000.0 + ed->getHeight());
             check (ed->isResizable(), "editor: isResizable");
-            ed->setSize (1200, 900);
-            check (p.editorWidth == 1200, "editor: width stored on resize", p.editorWidth);
+            ed->setSize (1180, 750);
+            check (p.editorWidth == 1180, "editor: width stored on resize", p.editorWidth);
             std::printf ("      shrinking...\n");
             ed->setSize (0, 0);   // some hosts shrink the view while closing it
             std::printf ("      shrunk, closing\n");
@@ -734,11 +881,11 @@ int main()
         {
             std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
             std::printf ("      closed, reopening: %p w=%d h=%d\n", (void*) ed.get(), ed->getWidth(), ed->getHeight());
-            check (ed->getWidth() == 1200 && ed->getHeight() == 900, "editor: reopens at the remembered size", ed->getWidth());
+            check (ed->getWidth() == 1180 && ed->getHeight() == 750, "editor: reopens at the remembered size", ed->getWidth());
         }
         juce::MemoryBlock mb; p.getStateInformation (mb);
         RackMorphProcessor q; q.prepareToPlay (kSr, kBlock); q.setStateInformation (mb.getData(), (int) mb.getSize());
-        check (q.editorWidth == 1200, "editor: width restored from saved state", q.editorWidth);
+        check (q.editorWidth == 1180, "editor: width restored from saved state", q.editorWidth);
     }
     // ---- 7. CPU cost, worst case (everything engaged) ------------------------------------
     {
@@ -747,6 +894,7 @@ int main()
         p.setSlotParam (1, rm::DriveLoKeep, 1.f);
         p.setSlotParam (1, rm::SendComp, 100.f); p.setSlotParam (1, rm::SendSat, 100.f);
         p.setSlotParam (1, rm::SendMod, 100.f);  p.setSlotParam (1, rm::Drive, 100.f);
+        p.setSlotParam (1, rm::CompThresh, -30.f); p.setSlotParam (1, rm::MonoBass, 120.f);
         juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi;
         juce::Random rnd (1);
         const int blocks = (int) (kSr * 10 / 512);

@@ -4,6 +4,89 @@
 using namespace rm;
 using rm::dsp::BiquadCoefs;
 
+// ============================================================ drive shapers ===
+namespace
+{
+// Level match between the three characters: tape is the reference (it stays closest to the unprocessed level); console and tube are
+// trimmed to it. Gains were measured as the RMS difference to tape over sine levels of -20 / -10 / -3 dBFS and averaged
+// (linear gain at drive 0, 10, 25, 50, 75, 100 %).
+float matchGain (const float* g, float dr)
+{
+    static const float at[6] = { 0.f, 0.1f, 0.25f, 0.5f, 0.75f, 1.f };
+    int k = 0; while (k < 4 && dr > at[k + 1]) ++k;
+    return g[k] + (g[k + 1] - g[k]) * (dr - at[k]) / (at[k + 1] - at[k]);
+}
+
+// The static curve of one drive character (0 console, 1 tape, 2 tube). Tape also loses highs, which the caller adds.
+float driveShape (int type, float x, float dr)
+{
+    static const float consoleMatch[6] = { 1.f, 0.917f, 0.861f, 0.837f, 0.891f, 0.949f };
+    static const float tubeMatch[6]    = { 1.f, 0.982f, 0.971f, 0.991f, 1.039f, 1.078f };
+    switch (type)
+    {
+        case 1:   // tape: softer, algebraic knee
+        {
+            const float u = x * std::pow (10.f, dr * 1.5f);
+            return u / std::sqrt (1.f + u * u) / (1.f + 0.1f * dr);
+        }
+        case 2:   // tube: asymmetric clipping (positive half soft, negative half harder) -> even harmonics
+        {
+            const float u = x * std::pow (10.f, dr * 1.6f);
+            const float y = u >= 0.f ? std::tanh (u) : std::tanh (1.4f * u) / 1.4f;
+            return y / (1.f + 0.1f * dr) * matchGain (tubeMatch, dr);
+        }
+        default:  // console: tanh with a touch of 2nd harmonic
+        {
+            const float u = x * std::pow (10.f, dr * 1.8f);     // 0 .. +36 dB of pre-gain
+            return std::tanh (u + 0.075f * dr * x * x) / (1.f + 0.14f * dr) * matchGain (consoleMatch, dr);
+        }
+    }
+}
+
+// Auto-Gain for the drive: how many dB each character raises a sine at the reference level of -18 dBFS RMS, measured from the
+// curves themselves in steps of 5 % drive. `type` is fractional while morphing between slots.
+float driveLevelDb (float type, float drive01)
+{
+    static const auto table = []
+    {
+        std::array<std::array<float, 21>, 3> t {};
+        const float amp = 1.41421356f * std::pow (10.f, -18.f / 20.f);
+        constexpr int N = 256;
+        for (int k = 0; k < 3; ++k)
+            for (int d = 0; d <= 20; ++d)
+            {
+                const float dr = (float) d / 20.f, wet = juce::jmin (1.f, dr * 10.f);
+                double mean = 0.0, in = 0.0, out = 0.0;
+                float x[N], y[N];
+                for (int i = 0; i < N; ++i)
+                {
+                    x[i] = amp * std::sin (juce::MathConstants<float>::twoPi * (float) i / (float) N);
+                    y[i] = driveShape (k, x[i], dr); mean += y[i] / (double) N;
+                }
+                for (int i = 0; i < N; ++i)
+                {
+                    const double o = x[i] + (y[i] - mean - x[i]) * wet;   // the shaper is faded in and its DC removed, as in the audio path
+                    in += (double) x[i] * x[i]; out += o * o;
+                }
+                t[(size_t) k][(size_t) d] = (float) (10.0 * std::log10 (out / in));
+            }
+        return t;
+    }();
+    auto at = [&] (int k)
+    {
+        const float p = juce::jlimit (0.f, 1.f, drive01) * 20.f;
+        const int i = juce::jmin (19, (int) p);
+        return table[(size_t) k][(size_t) i] + (table[(size_t) k][(size_t) i + 1] - table[(size_t) k][(size_t) i]) * (p - (float) i);
+    };
+    const float tp = juce::jlimit (0.f, 2.f, type);
+    const int k0 = juce::jmin (1, (int) tp);
+    return at (k0) + (at (k0 + 1) - at (k0)) * (tp - (float) k0);
+}
+
+// Make-up gain of both compressors: half of the reduction a full-scale signal would get
+float compMakeUpDb (float thresh, float ratio) { return -0.5f * thresh * (1.f - 1.f / ratio); }
+}
+
 // ============================================================ parameter layout ===
 juce::AudioProcessorValueTreeState::ParameterLayout RackMorphProcessor::createLayout()
 {
@@ -36,9 +119,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout RackMorphProcessor::createLa
         l.add (std::make_unique<juce::AudioParameterBool> (PID { juce::String ("Solo") + bus, 1 }, juce::String ("Solo ") + bus, false));
     }
     addF ("MasterMix", "Master Mix", rng (0.f, 100.f), 100.f, "%");
+    addF ("InputGain", "Input Gain", rng (-24.f, 24.f, 0.f), 0.f, "dB");
     addF ("OutputGain", "Output Gain", rng (-24.f, 12.f), 0.f, "dB");
     addB ("LockFilter", "Lock Filter", false);
     addB ("LockEQ", "Lock EQ", false);
+    addB ("LockDynamics", "Lock Dynamics", false);
     addB ("LockDrive", "Lock Drive", false);
     addB ("LockStereo", "Lock Stereo", false);
     addB ("LockSends", "Lock Sends", false);
@@ -98,8 +183,8 @@ RackMorphProcessor::RackMorphProcessor()
 {
     auto P = [this] (const char* id) { return apvts.getRawParameterValue (id); };
     pActive = P ("ActiveSlot"); pFollow = P ("FollowTimeline"); pGlide = P ("MorphGlide"); pAutoGain = P ("AutoGain");
-    pMix = P ("MasterMix"); pOut = P ("OutputGain");
-    pLock[LockFilterG] = P ("LockFilter"); pLock[LockEQG] = P ("LockEQ"); pLock[LockDriveG] = P ("LockDrive");
+    pMix = P ("MasterMix"); pOut = P ("OutputGain"); pIn = P ("InputGain");
+    pLock[LockFilterG] = P ("LockFilter"); pLock[LockEQG] = P ("LockEQ"); pLock[LockDynG] = P ("LockDynamics"); pLock[LockDriveG] = P ("LockDrive");
     pLock[LockStereoG] = P ("LockStereo"); pLock[LockSendsG] = P ("LockSends");
     pOs = P ("Oversampling");
     {
@@ -128,6 +213,7 @@ RackMorphProcessor::RackMorphProcessor()
     for (auto& c : ctrl) c.assign ((size_t) kChunk, 0.f);
     dryBuf[0].assign ((size_t) kChunk, 0.f);
     dryBuf[1].assign ((size_t) kChunk, 0.f);
+    monoRight.assign ((size_t) kChunk, 0.f);
     for (int c = 0; c < 2; ++c) { fltBuf[c].assign ((size_t) kChunk, 0.f); eqBuf[c].assign ((size_t) kChunk, 0.f); }
     apvts.addParameterListener ("Oversampling", this);
     commit (false);
@@ -149,8 +235,10 @@ juce::AudioProcessorEditor* RackMorphProcessor::createEditor() { return new Rack
 
 bool RackMorphProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
-    return l.getMainInputChannelSet() == juce::AudioChannelSet::stereo()
-        && l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    // mono -> mono, mono -> stereo and stereo -> stereo
+    const auto in = l.getMainInputChannelSet(), out = l.getMainOutputChannelSet();
+    const auto mono = juce::AudioChannelSet::mono(), stereo = juce::AudioChannelSet::stereo();
+    return (out == mono || out == stereo) && (in == out || in == mono);
 }
 
 void RackMorphProcessor::updateTrackProperties (const TrackProperties& p)
@@ -240,6 +328,8 @@ void RackMorphProcessor::deleteMarker (int id)
 }
 
 // ----------------------------------------------------------------- persistence ---
+static const char* sb[NumSections] = { "filterBypass", "eqBypass", "dynBypass", "mixBypass", "sendsBypass" };
+
 juce::ValueTree RackMorphProcessor::buildProjectTree() const
 {
     juce::ValueTree t ("RackMorphProject");
@@ -256,7 +346,6 @@ juce::ValueTree RackMorphProcessor::buildProjectTree() const
         st.setProperty ("name", meta[s].name, nullptr);
         st.setProperty ("colour", meta[s].colour.toString(), nullptr);
         st.setProperty ("bypassed", sd.bypassed, nullptr);
-        static const char* sb[] = { "filterBypass", "eqBypass", "mixBypass", "sendsBypass" };
         for (int i = 0; i < NumSections; ++i) st.setProperty (sb[i], sd.secBypass[i], nullptr);
         for (int p = 0; p < NumSlotParams; ++p) st.setProperty (info (p).id, sd.v[p], nullptr);
         t.appendChild (st, nullptr);
@@ -284,7 +373,7 @@ void RackMorphProcessor::loadProjectTree (const juce::ValueTree& t)
     zoomBars = (int) t.getProperty ("zoomBars", 8);
     snapBeats = (double) t.getProperty ("snapBeats", 0.25);
     nextId = (int) t.getProperty ("nextId", 1);
-    editorWidth = juce::jlimit (640, 1920, (int) t.getProperty ("editorWidth", 800));
+    editorWidth = juce::jlimit (kMinEditorW, kMaxEditorW, (int) t.getProperty ("editorWidth", kDesignW));
     nodes.clear(); markers.clear();
 
     for (auto st : t)
@@ -296,7 +385,6 @@ void RackMorphProcessor::loadProjectTree (const juce::ValueTree& t)
             meta[s].name = st.getProperty ("name", meta[s].name).toString().substring (0, 18);
             meta[s].colour = juce::Colour::fromString (st.getProperty ("colour", meta[s].colour.toString()).toString());
             sd.bypassed = st.getProperty ("bypassed", false);
-            static const char* sb[] = { "filterBypass", "eqBypass", "mixBypass", "sendsBypass" };
             for (int i = 0; i < NumSections; ++i) sd.secBypass[i] = st.getProperty (sb[i], false);
             for (int p = 0; p < NumSlotParams; ++p)
                 sd.v[p] = juce::jlimit (info (p).mn, info (p).mx, (float) (double) st.getProperty (info (p).id, info (p).def));
@@ -352,8 +440,10 @@ void RackMorphProcessor::prepareToPlay (double sampleRate, int)
     for (auto& d : dly) d.prepare (sr, 6.5);
     mod.prepare (sr);
     comp.grDb = 0.f; compDrv.prepare (sr);
+    stripComp.grDb = 0.f; dynGrDb = 0.f; prevIn = dsp::dbToLin (pIn->load());
+    monoAp.reset(); monoHp1.reset(); monoHp2.reset(); lastMono = -1.f;
     sat.prepare (sr);
-    for (auto* b : { &hp1, &hp2, &lp1, &lp2, &eqLow, &eqLm, &eqHm, &eqHigh }) b->reset();
+    for (auto* b : { &hp1, &hp2, &lp1, &lp2, &eqLow, &eqLm, &eqHm, &eqHigh, &eqLowPeak, &eqHighPeak, &scHp }) b->reset();
     svf.reset(); svf2.reset();
     dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.f;
     firstBlock = true; ctrlInit = false; wasMoving = true;
@@ -375,13 +465,19 @@ void RackMorphProcessor::updateFilterCoefs()
     eqLm.c   = BiquadCoefs::peaking (sr, F (EqLmFreq), cur[EqLmGain], cur[EqLmQ]);
     eqHm.c   = BiquadCoefs::peaking (sr, F (EqHmFreq), cur[EqHmGain], cur[EqHmQ]);
     eqHigh.c = BiquadCoefs::highShelf (sr, F (EqHighFreq), cur[EqHighGain]);
+    eqLowPeak.c  = BiquadCoefs::peaking (sr, F (EqLowFreq), cur[EqLowGain], kFixedBellQ);
+    eqHighPeak.c = BiquadCoefs::peaking (sr, F (EqHighFreq), cur[EqHighGain], kFixedBellQ);
+    scHp.c = BiquadCoefs::highpass (sr, juce::jmax (20.0, (double) cur[CompScHp]), 0.70710678);
 }
 
 void RackMorphProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
-    if (buffer.getNumChannels() < 2 || n == 0) return;
+    if (buffer.getNumChannels() < 1 || n == 0) return;
+    // the strip always runs in stereo: a mono input feeds both sides, and a mono output is the sum of the two
+    const bool monoOut = getTotalNumOutputChannels() == 1 || buffer.getNumChannels() < 2;
+    if (! monoOut && getTotalNumInputChannels() == 1) buffer.copyFrom (1, 0, buffer, 0, 0, n);
 
     {   // pick up the latest project snapshot (never block the audio thread)
         const juce::SpinLock::ScopedTryLockType l (lock);
@@ -438,20 +534,28 @@ void RackMorphProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }    fx.modMode = (int) std::lround (pModMode->load()); fx.modRate = pModRate->load(); fx.modDepth = pModDepth->load() * 0.01f;
     fx.modSync = pModSync->load() > 0.5f; fx.modDiv = (int) std::lround (pModDiv->load()); fx.modAmount = pModAmount->load() * 0.01f; fx.modTone = pModTone->load() * 0.01f;
     fx.compThresh = pCompThresh->load(); fx.compRatio = pCompRatio->load(); fx.compRel = pCompRel->load();
-    fx.compDrive = pCompDrive->load() * 0.01f; fx.compOut = dsp::dbToLin (pCompOut->load());
+    fx.compDrive = pCompDrive->load() * 0.01f;
+    fx.compOut = dsp::dbToLin (pCompOut->load() + (pAutoGain->load() > 0.5f ? compMakeUpDb (fx.compThresh, fx.compRatio) : 0.f));
     fx.satFlavor = (int) std::lround (pSatFlavor->load()); fx.satDrive = pSatDrive->load() * 0.01f;
     fx.satFocus = pSatFocus->load() * 0.01f; fx.satTilt = pSatTilt->load() * 0.01f;
     fx.mixAmt = pMix->load() * 0.01f; fx.outGain = dsp::dbToLin (pOut->load());
 
     auto* L = buffer.getWritePointer (0);
-    auto* R = buffer.getWritePointer (1);
+    auto* R = monoOut ? L : buffer.getWritePointer (1);
     for (int off = 0; off < n; off += kChunk)
-        processChunk (L + off, R + off, juce::jmin (kChunk, n - off), off, fx);
+    {
+        const int m = juce::jmin (kChunk, n - off);
+        if (! monoOut) { processChunk (L + off, R + off, m, off, fx); continue; }
+        std::copy (L + off, L + off + m, monoRight.begin());
+        processChunk (L + off, monoRight.data(), m, off, fx);
+        for (int i = 0; i < m; ++i) L[off + i] = 0.5f * (L[off + i] + monoRight[(size_t) i]);
+    }
     float pl = 0.f, pr = 0.f;
     for (int i = 0; i < n; ++i) { pl = juce::jmax (pl, std::abs (L[i])); pr = juce::jmax (pr, std::abs (R[i])); }
     peakL = juce::jmax (peakL.load(), pl);
     peakR = juce::jmax (peakR.load(), pr);
     grDb = comp.grDb;
+    dynGrDb = stripComp.grDb;
 }
 
 rm::MorphState RackMorphProcessor::computeTargets (double beat)
@@ -475,6 +579,15 @@ rm::MorphState RackMorphProcessor::computeTargets (double beat)
 
 void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffset, const FxParams& fx)
 {
+    {   // global input trim, ahead of everything: the dry path, the input send tap and the strip all see it
+        const float g1 = dsp::dbToLin (pIn->load());
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = prevIn + (g1 - prevIn) * (float) (i + 1) / (float) n;
+            L[i] *= g; R[i] *= g;
+        }
+        prevIn = g1;
+    }
     // dry path, delayed to line up with the oversampler latency
     for (int i = 0; i < n; ++i)
     {
@@ -507,6 +620,19 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
         wasMoving = moving;
 
         const float bpMix = cur[FilterMode], hpMix = cur[HpfSlope], lpMix = cur[LpfSlope], bsMix = cur[BpSlope];
+        // strip compressor (after the EQ): stereo-linked, with half of the reduction at 0 dBFS given back as make-up gain
+        const float thr = cur[CompThresh], ratio = cur[CompRatio];
+        const bool compOn = thr < -0.01f;
+        const float cAtk = std::exp (-1.f / (cur[CompAttack] * 0.001f * (float) sr));
+        const float cRel = std::exp (-1.f / (cur[CompRelease] * 0.001f * (float) sr));
+        const float knee = juce::jmin (6.f, -2.f * thr);   // shrinks to nothing as the threshold reaches "off"
+        const float makeUp = pAutoGain->load() > 0.5f ? dsp::dbToLin (compMakeUpDb (thr, ratio)) : 1.f;
+        if (! compOn) stripComp.grDb = 0.f;
+        const float scAmt = juce::jlimit (0.f, 1.f, cur[CompScHp] / 20.f);   // detector high-pass, fading in over the first 20 Hz
+
+        const float hpOn = hpfAmount (std::exp ((double) cur[HpfFreq])), lpOn = lpfAmount (std::exp ((double) cur[LpfFreq]));
+        const float lowBell = cur[EqLowBell], highBell = cur[EqHighBell];
+
         for (int i = s0; i < s0 + m; ++i)
         {
             float* ch[2] = { L, R };
@@ -514,29 +640,38 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
             {
                 const float x = ch[c][i];
                 const float h1 = hp1.process (c, x), h2 = hp2.process (c, h1);
-                const float hp = h1 + (h2 - h1) * hpMix;
+                const float hp = x + (h1 + (h2 - h1) * hpMix - x) * hpOn;
                 const float l1 = lp1.process (c, hp), l2 = lp2.process (c, l1);
-                const float a = l1 + (l2 - l1) * lpMix;
+                const float a = hp + (l1 + (l2 - l1) * lpMix - hp) * lpOn;
                 const float b1 = svf.process (c, x), b2 = svf2.process (c, b1);
                 const float b = b1 + (b2 - b1) * bsMix;
                 float y = a + (b - a) * bpMix;
                 fltBuf[(size_t) c][(size_t) i] = y;
-                y = eqLow.process (c, y); y = eqLm.process (c, y); y = eqHm.process (c, y); y = eqHigh.process (c, y);
+                // shelf and bell both run, so switching or morphing between them is a clean crossfade
+                const float ls = eqLow.process (c, y), lb = eqLowPeak.process (c, y);
+                y = ls + (lb - ls) * lowBell;
+                y = eqLm.process (c, y); y = eqHm.process (c, y);
+                const float hs = eqHigh.process (c, y), hb = eqHighPeak.process (c, y);
+                y = hs + (hb - hs) * highBell;
                 eqBuf[(size_t) c][(size_t) i] = y;
                 ch[c][i] = y;
+            }
+            // the detector's own copy of the signal; the filter always runs so that it can be switched in without a jump
+            const float hpL = scHp.process (0, L[i]), hpR = scHp.process (1, R[i]);
+            if (compOn)
+            {
+                const float g = stripComp.process (L[i] + (hpL - L[i]) * scAmt, R[i] + (hpR - R[i]) * scAmt, thr, ratio, cAtk, cRel, knee) * makeUp;
+                L[i] *= g; R[i] *= g;
             }
         }
 
         // control values (ramped across the sub-block)
-        float ag = 0.f;
-        if (pAutoGain->load() > 0.5f)
-            ag = juce::jlimit (-12.f, 6.f, -(0.35f * cur[EqLowGain] + 0.25f * cur[EqLmGain] + 0.25f * cur[EqHmGain]
-                                            + 0.30f * cur[EqHighGain] + 0.11f * cur[Drive]));
-        float nv[NumCtrl] = { cur[Drive], dsp::dbToLin (ag + cur[Trim]), cur[Width] * 0.01f, cur[Pan],
+        const float ag = pAutoGain->load() > 0.5f ? -driveLevelDb (cur[DriveType], cur[Drive] * 0.01f) : 0.f;   // EQ is never compensated
+        float nv[NumCtrl] = { cur[Drive], dsp::dbToLin (ag), cur[Width] * 0.01f, getTotalNumOutputChannels() == 1 ? 0.f : cur[Pan],   // no panning on a mono output
                               cur[SendReverb] * 0.01f, cur[SendDelay] * 0.01f, cur[SendMod] * 0.01f,
-                              cur[SendComp] * 0.01f, cur[SendSat] * 0.01f, cur[Direct] * 0.01f,
+                              cur[SendComp] * 0.01f, cur[SendSat] * 0.01f, cur[Level] <= kFaderOffDb + 0.01f ? 0.f : dsp::dbToLin (cur[Level]),
                               cur[TapReverb], cur[TapDelay], cur[TapMod], cur[TapComp], cur[TapSat], cur[DriveType], cur[DriveLoKeep],
-                              cur[SendReverbB] * 0.01f, cur[SendDelayB] * 0.01f, cur[TapReverbB], cur[TapDelayB] };
+                              cur[SendReverbB] * 0.01f, cur[SendDelayB] * 0.01f, cur[TapReverbB], cur[TapDelayB], cur[MonoBass] };
         if (! ctrlInit) { for (int k = 0; k < NumCtrl; ++k) prevCtrl[k] = nv[k]; ctrlInit = true; }
         for (int k = 0; k < NumCtrl; ++k)
         {
@@ -581,40 +716,12 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
         const float tapeHz = juce::jmin (16000.f, 0.45f * (float) sr * (float) (1 << osMode)) - 10000.f * drEnd;   // tape loses highs as it is driven
         const float tapeA = 1.f - std::exp (-2.f * juce::MathConstants<float>::pi * juce::jmax (3000.f, tapeHz) / ((float) sr * (float) (1 << osMode)));
 
-        // Level match: Tape is the reference (it stays closest to the unprocessed level); Console and Tube are trimmed to it.
-        // Gains were measured as the RMS difference to tape over sine levels of -20 / -10 / -3 dBFS and averaged (linear gain at drive 0,10,25,50,75,100 %).
-        auto matchGain = [] (const float* g, float dr)
-        {
-            static const float at[6] = { 0.f, 0.1f, 0.25f, 0.5f, 0.75f, 1.f };
-            int k = 0; while (k < 4 && dr > at[k + 1]) ++k;
-            return g[k] + (g[k + 1] - g[k]) * (dr - at[k]) / (at[k + 1] - at[k]);
-        };
-        static const float consoleMatch[6] = { 1.f, 0.917f, 0.861f, 0.837f, 0.891f, 0.949f };
-        static const float tubeMatch[6]    = { 1.f, 0.982f, 0.971f, 0.991f, 1.039f, 1.078f };
-
         auto shape = [&] (int type, float x, float dr, size_t c) -> float
         {
-            switch (type)
-            {
-                case 1:   // tape: softer, algebraic knee, highs roll off as the level rises
-                {
-                    const float u = x * std::pow (10.f, dr * 1.5f);
-                    const float y = u / std::sqrt (1.f + u * u);
-                    tapeLp[c] += tapeA * (y - tapeLp[c]);
-                    return tapeLp[c] / (1.f + 0.1f * dr);
-                }
-                case 2:   // tube: asymmetric clipping (positive half soft, negative half harder) -> even harmonics
-                {
-                    const float u = x * std::pow (10.f, dr * 1.6f);
-                    const float y = u >= 0.f ? std::tanh (u) : std::tanh (1.4f * u) / 1.4f;
-                    return y / (1.f + 0.1f * dr) * matchGain (tubeMatch, dr);
-                }
-                default:  // console: tanh with a touch of 2nd harmonic
-                {
-                    const float u = x * std::pow (10.f, dr * 1.8f);     // 0 .. +36 dB of pre-gain
-                    return std::tanh (u + 0.075f * dr * x * x) / (1.f + 0.14f * dr) * matchGain (consoleMatch, dr);
-                }
-            }
+            const float y = driveShape (type, x, dr);
+            if (type != 1) return y;
+            tapeLp[c] += tapeA * (y - tapeLp[c]);   // tape loses highs as it is driven
+            return tapeLp[c];
         };
 
         auto saturate = [&] (float* d, size_t count, size_t c)
@@ -647,7 +754,18 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
         if (useLk)
             for (int i = 0; i < n; ++i) { L[i] = loPost.process (0, L[i]); R[i] = loPost.process (1, R[i]); }
     }
-    // ---- pass 3: trim, width, pan, FX buses, master mix ----
+    // ---- pass 3: width, mono bass, pan, fader, FX buses, master mix ----
+    // Mono Bass: a Linkwitz-Riley high-pass on the side signal, and the matching all-pass on the mid so the two stay in phase.
+    const float monoHz = ctrl[C_Mono][(size_t) (n - 1)];
+    const float monoAmt = juce::jlimit (0.f, 1.f, monoHz / 20.f);
+    if (monoAmt > 0.f && std::abs (monoHz - lastMono) > 0.1f)
+    {
+        const double f = juce::jmax (20.0, (double) monoHz);
+        monoHp1.c = monoHp2.c = BiquadCoefs::highpass (sr, f, 0.70710678);
+        monoAp.c = BiquadCoefs::allpass (sr, f, 0.70710678);
+        lastMono = monoHz;
+    }
+    else if (monoAmt <= 0.f && lastMono >= 0.f) { monoAp.reset(); monoHp1.reset(); monoHp2.reset(); lastMono = -1.f; }
     const float bpm = (float) juce::jlimit (20.0, 400.0, hostBpm.load());
     mod.setParams (fx.modMode, fx.modSync ? (float) ((double) bpm / 60.0 / delayDivBeats (fx.modDiv)) : fx.modRate, fx.modDepth, fx.modAmount, fx.modTone);
     for (int k = 0; k < 2; ++k)
@@ -668,28 +786,36 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
     for (int b = 0; b < 8; ++b)
         gateTarget[b] = (pMute[b]->load() > 0.5f || (anySolo && pSolo[b]->load() <= 0.5f)) ? 0.f : 1.f;
     const bool flush = flushBuses;
-    const float sqrt2 = 1.41421356f, qpi = juce::MathConstants<float>::pi * 0.25f;
+    const float halfPi = juce::MathConstants<float>::halfPi;
 
     for (int i = 0; i < n; ++i)
     {
         const float gain = ctrl[C_Gain][(size_t) i];
         float l = L[i] * gain, r = R[i] * gain;
 
-        const float M = 0.5f * (l + r), S = 0.5f * (l - r) * ctrl[C_Width][(size_t) i];
+        float M = 0.5f * (l + r), S = 0.5f * (l - r) * ctrl[C_Width][(size_t) i];
+        if (monoAmt > 0.f)
+        {
+            M += (monoAp.process (0, M) - M) * monoAmt;
+            S += (monoHp2.process (0, monoHp1.process (0, S)) - S) * monoAmt;
+        }
         l = M + S; r = M - S;
-        const float ang = (ctrl[C_Pan][(size_t) i] + 1.f) * qpi;
-        l *= std::cos (ang) * sqrt2; r *= std::sin (ang) * sqrt2;
+        // balance: the side panned towards stays as it is, the other one fades out, so nothing ever gets louder
+        const float pan = ctrl[C_Pan][(size_t) i];
+        if (pan > 0.f) l *= std::cos (juce::jmin (1.f, pan) * halfPi);
+        else if (pan < 0.f) r *= std::cos (juce::jmin (1.f, -pan) * halfPi);
 
-        // each send bus listens at its own tap point: 0 input, 1 post-filter, 2 post-EQ, 3 post-output (crossfaded while morphing)
+        const float fader = ctrl[C_Level][(size_t) i];
+        // each send bus listens at its own tap point: 0 input, 1 post-filter, 2 post-EQ, 3 pre-fader, 4 post-fader (crossfaded while morphing)
         static const int tapCtrl[7] = { C_TapRev, C_TapDly, C_TapMod, C_TapCmp, C_TapSat, C_TapRevB, C_TapDlyB };
         float tL[7], tR[7];
         for (int bus = 0; bus < 7; ++bus)
         {
-            const float tp = juce::jlimit (0.f, 3.f, ctrl[(size_t) tapCtrl[bus]][(size_t) i]);
-            const int k0 = (int) tp, k1 = juce::jmin (3, k0 + 1);
+            const float tp = juce::jlimit (0.f, 4.f, ctrl[(size_t) tapCtrl[bus]][(size_t) i]);
+            const int k0 = (int) tp, k1 = juce::jmin (4, k0 + 1);
             const float fr = tp - (float) k0;
-            const float sl[4] = { dryBuf[0][(size_t) i], fltBuf[0][(size_t) i], eqBuf[0][(size_t) i], l };
-            const float sr_[4] = { dryBuf[1][(size_t) i], fltBuf[1][(size_t) i], eqBuf[1][(size_t) i], r };
+            const float sl[5] = { dryBuf[0][(size_t) i], fltBuf[0][(size_t) i], eqBuf[0][(size_t) i], l, l * fader };
+            const float sr_[5] = { dryBuf[1][(size_t) i], fltBuf[1][(size_t) i], eqBuf[1][(size_t) i], r, r * fader };
             tL[bus] = sl[k0] + (sl[k1] - sl[k0]) * fr;
             tR[bus] = sr_[k0] + (sr_[k1] - sr_[k0]) * fr;
         }
@@ -697,7 +823,7 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
         const float gtt = (float) (i + 1) / (float) n;
         float gate[8];
         for (int b = 0; b < 8; ++b) gate[b] = prevGate[b] + (gateTarget[b] - prevGate[b]) * gtt;
-        const float dirA = ctrl[C_Direct][(size_t) i] * gate[0];
+        const float dirA = fader * gate[0];
 
         const float sRev = ctrl[C_Rev][(size_t) i], sDly = ctrl[C_Dly][(size_t) i], sMod = ctrl[C_Mod][(size_t) i],
                     sCmp = ctrl[C_Cmp][(size_t) i], sSat = ctrl[C_Sat][(size_t) i];
@@ -736,8 +862,8 @@ void RackMorphProcessor::processChunk (float* L, float* R, int n, int blockOffse
         const float mixA = prevMix + (fx.mixAmt - prevMix) * t;
         const float outG = prevOut + (fx.outGain - prevOut) * t;
         const float dl = dryBuf[0][(size_t) i], dr = dryBuf[1][(size_t) i];
-        L[i] = juce::jlimit (-1.f, 1.f, (dl + (wetL - dl) * mixA) * outG);
-        R[i] = juce::jlimit (-1.f, 1.f, (dr + (wetR - dr) * mixA) * outG);
+        L[i] = (dl + (wetL - dl) * mixA) * outG;   // no clipper: levels above 0 dBFS are the host's to handle
+        R[i] = (dr + (wetR - dr) * mixA) * outG;
     }
     prevMix = fx.mixAmt; prevOut = fx.outGain;
     for (int b = 0; b < 8; ++b) prevGate[b] = gateTarget[b];

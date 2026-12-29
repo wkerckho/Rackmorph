@@ -29,7 +29,8 @@ void demoProject (RackMorphProcessor& p)
 
     p.setSlotName (1, "Warm Verse");
     set (1, { { rm::HpfFreq, 45.f }, { rm::LpfFreq, 15500.f }, { rm::EqLowGain, 2.5f }, { rm::EqLmGain, -2.f }, { rm::EqHighGain, 2.f },
-              { rm::Drive, 32.f }, { rm::DriveType, 1.f }, { rm::Width, 110.f }, { rm::SendReverb, 18.f }, { rm::SendComp, 24.f } });
+              { rm::Drive, 32.f }, { rm::DriveType, 1.f }, { rm::Width, 110.f }, { rm::SendReverb, 18.f }, { rm::SendComp, 24.f },
+              { rm::CompThresh, -24.f }, { rm::CompScHp, 90.f }, { rm::EqHighBell, 1.f }, { rm::MonoBass, 120.f } });
 
     p.setSlotName (2, "Lo-Fi Radio");
     set (2, { { rm::FilterMode, 1.f }, { rm::BpFreq, 1100.f }, { rm::BpQ, 1.4f }, { rm::BpSlope, 1.f }, { rm::EqLmGain, 4.f },
@@ -96,8 +97,8 @@ bool click (juce::Component& editor, const juce::String& name)
 bool save (juce::Component& editor, juce::Rectangle<int> area, const juce::File& file)
 {
     juce::MessageManager::getInstance()->runDispatchLoopUntil (150);   // let the editor's timer refresh the live read-outs
-    // area is in the 800 x 600 design coordinates; render at twice the size for sharp print
-    const float zoom = (float) editor.getWidth() / 800.f;
+    // area is in the design coordinates; render at twice the size for sharp print
+    const float zoom = (float) editor.getWidth() / (float) RackMorphProcessor::kDesignW;
     const auto image = editor.createComponentSnapshot ((area.toFloat() * zoom).toNearestInt(), true, 2.0f);
     file.deleteFile();
     juce::FileOutputStream out (file);
@@ -119,7 +120,7 @@ int main (int argc, char* argv[])
     p.prepareToPlay (kSr, kBlock);
     demoProject (p);
     p.selectedSlot = 1;
-    p.editorWidth = 960;
+    p.editorWidth = 1133;   // 1.2 x the design width
     juce::AudioProcessor::TrackProperties track;
     track.name = "Drum Bus";
     p.updateTrackProperties (track);
@@ -129,12 +130,13 @@ int main (int argc, char* argv[])
     playTo (p, head, 10.0);   // halfway through the S-curve morph from Warm Verse to Lo-Fi Radio
     p.sendChangeMessage();
 
-    const juce::Rectangle<int> all (0, 0, 800, 600);
+    constexpr int w = RackMorphProcessor::kDesignW;
+    const juce::Rectangle<int> all (0, 0, w, RackMorphProcessor::kDesignH);
     bool ok = save (*editor, all, dir.getChildFile ("01-overview.png"));
-    ok = save (*editor, { 0, 0, 800, 48 }, dir.getChildFile ("03-header.png")) && ok;
-    ok = save (*editor, { 0, 48, 800, 138 }, dir.getChildFile ("04-slot-cards.png")) && ok;
-    ok = save (*editor, { 0, 188, 800, 208 }, dir.getChildFile ("05-inspector.png")) && ok;
-    ok = save (*editor, { 0, 400, 800, 196 }, dir.getChildFile ("07-timeline.png")) && ok;
+    ok = save (*editor, { 0, 0, w, 48 }, dir.getChildFile ("03-header.png")) && ok;
+    ok = save (*editor, { 0, 48, w, 138 }, dir.getChildFile ("04-slot-cards.png")) && ok;
+    ok = save (*editor, { 0, 188, w, 208 }, dir.getChildFile ("05-inspector.png")) && ok;
+    ok = save (*editor, { 0, 400, w, 196 }, dir.getChildFile ("07-timeline.png")) && ok;
 
     ok = click (*editor, "Edit") && ok;
     ok = click (*editor, "Delay A") && ok;

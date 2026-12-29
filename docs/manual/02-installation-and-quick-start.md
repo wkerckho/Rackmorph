@@ -30,7 +30,7 @@ For the standalone application, run the same command on `RackMorph.app`.
 1. Insert RackMorph on a stereo track or bus, and loop a few bars of audio.
 2. Slot **01** is selected. In the **Filter** panel, raise **HPF** to about 45 Hz; in the **Output** panel, turn **Drive** to 30 %.
 3. Click the card of slot **02** to edit it. Press its **speaker button** so that you hear it.
-4. In slot 02, switch the filter mode to **Bandpass** and raise the **Dly** fader.
+4. In slot 02, switch the filter mode to **Bandpass** and raise the **Dly A** fader.
 5. Switch **MANUAL SLOT** back to **TIMELINE ON** at the top.
 6. In the timeline, double-click the **S1** row at bar 1, then the **S1** row at bar 3, then the **S2** row at bar 4.
 7. Press play. Slot 1 plays for two bars and then blends into slot 2.

@@ -25,6 +25,6 @@ A coloured border marks the slot that is shown in the inspector below.
 
 ## Name and reset
 
-The bar above the four panels shows the selected slot. Type in the box to rename it (up to 18 characters). **ON / BYP** bypasses the slot, like the button on the card.
+The bar above the five panels shows the selected slot. Type in the box to rename it (up to 18 characters). **ON / BYP** bypasses the slot, like the button on the card.
 
 **Reset Strip** returns all settings of the slot to neutral and removes its bypasses. The name and colour stay. There is no undo: **Reset Strip** and **PASTE** act immediately.

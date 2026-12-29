@@ -132,10 +132,12 @@ private:
         const bool bp = v (FilterMode) > 0.5;
         const auto h1 = BiquadCoefs::highpass (sr, hf, v (HpfRes)), h2 = BiquadCoefs::highpass (sr, hf, 0.707);
         const auto l1 = BiquadCoefs::lowpass (sr, lf, v (LpfRes)),  l2 = BiquadCoefs::lowpass (sr, lf, 0.707);
-        const auto e1 = BiquadCoefs::lowShelf (sr, v (EqLowFreq), v (EqLowGain));
+        const auto e1 = v (EqLowBell) > 0.5 ? BiquadCoefs::peaking (sr, v (EqLowFreq), v (EqLowGain), kFixedBellQ)
+                                              : BiquadCoefs::lowShelf (sr, v (EqLowFreq), v (EqLowGain));
         const auto e2 = BiquadCoefs::peaking (sr, v (EqLmFreq), v (EqLmGain), v (EqLmQ));
         const auto e3 = BiquadCoefs::peaking (sr, v (EqHmFreq), v (EqHmGain), v (EqHmQ));
-        const auto e4 = BiquadCoefs::highShelf (sr, v (EqHighFreq), v (EqHighGain));
+        const auto e4 = v (EqHighBell) > 0.5 ? BiquadCoefs::peaking (sr, v (EqHighFreq), v (EqHighGain), kFixedBellQ)
+                                               : BiquadCoefs::highShelf (sr, v (EqHighFreq), v (EqHighGain));
         const double bpQ = v (BpQ), f0 = v (BpFreq);
         const bool bp24 = v (BpSlope) > 0.5;
         const int N = 64;
@@ -145,8 +147,9 @@ private:
             double mag = 1.0;
             if (! bp)
             {
-                mag *= h1.magnitude (f, sr); if (v (HpfSlope) > 0.5) mag *= h2.magnitude (f, sr);
-                mag *= l1.magnitude (f, sr); if (v (LpfSlope) > 0.5) mag *= l2.magnitude (f, sr);
+                const double hpA = hpfAmount (hf), lpA = lpfAmount (lf);
+                mag *= 1.0 + hpA * (h1.magnitude (f, sr) * (v (HpfSlope) > 0.5 ? h2.magnitude (f, sr) : 1.0) - 1.0);
+                mag *= 1.0 + lpA * (l1.magnitude (f, sr) * (v (LpfSlope) > 0.5 ? l2.magnitude (f, sr) : 1.0) - 1.0);
             }
             else
             {
@@ -176,12 +179,13 @@ public:
 
     explicit HeaderBar (RackMorphProcessor& p)
         : proc (p), followBtn ("MANUAL SLOT", "TIMELINE ON"), autoBtn ("AUTO-GAIN"), dryBtn ("DRY"),
-          glide ("Glide", Knob::Compact), mix ("Mix", Knob::Compact), out ("Output", Knob::Compact)
+          in ("Input", Knob::Compact), glide ("Glide", Knob::Compact), mix ("Mix", Knob::Compact), out ("Output", Knob::Compact)
     {
         followBtn.makeToggle(); followBtn.fillOn = Colour (0x3306b6d4); followBtn.textColOn = Colour (0xff22d3ee);
         autoBtn.makeToggle();   autoBtn.fillOn = Colour (0x3310b981);   autoBtn.textColOn = col::green;
         dryBtn.makeToggle();    dryBtn.fillOn = Colour (0x44a1a1aa);    dryBtn.textColOn = col::text;
         for (auto* b : { &followBtn, &autoBtn, &dryBtn }) addAndMakeVisible (*b);
+        autoBtn.setTooltip ("Auto-Gain: compensates the level added or removed by the drive and the compressors. The EQ is left alone.");
         followAtt = std::make_unique<BA> (proc.apvts, "FollowTimeline", followBtn);
         autoAtt   = std::make_unique<BA> (proc.apvts, "AutoGain", autoBtn);
         dryBtn.onClick = [this]
@@ -190,13 +194,16 @@ public:
             proc.setParamValue ("ActiveSlot", 0.f);
         };
 
+        in.attach (proc.apvts, "InputGain", true);
+        in.format = [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + "dB"; };
+        in.slider.setTooltip ("Input trim: sets the level into the whole strip");
         glide.attach (proc.apvts, "MorphGlide");
         glide.format = [] (double v) { return v >= 1000.0 ? juce::String (v / 1000.0, 2) + "s" : juce::String (juce::roundToInt (v)) + "ms"; };
         mix.attach (proc.apvts, "MasterMix");
         mix.format = [] (double v) { return juce::String (juce::roundToInt (v)) + "%"; };
         out.attach (proc.apvts, "OutputGain", true);
         out.format = [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + "dB"; };
-        for (auto* k : { &glide, &mix, &out }) { k->setAccent (col::text); addAndMakeVisible (*k); }
+        for (auto* k : { &in, &glide, &mix, &out }) { k->setAccent (col::text); addAndMakeVisible (*k); }
 
         osBox.addItemList ({ "Off", "2x", "4x" }, 1);
         osBox.setTooltip ("Oversampling for the drive saturation (higher = less aliasing, more CPU and latency)");
@@ -206,13 +213,14 @@ public:
 
     void resized() override
     {
-        followBtn.setBounds (262, 11, 96, 22);
-        autoBtn.setBounds (362, 11, 78, 22);
-        dryBtn.setBounds (444, 11, 48, 22);
-        glide.setBounds (492, 2, 66, 40);
-        mix.setBounds (558, 2, 62, 40);
-        out.setBounds (620, 2, 74, 40);
-        osBox.setBounds (712, 11, 56, 22);
+        followBtn.setBounds (288, 11, 100, 22);
+        autoBtn.setBounds (394, 11, 80, 22);
+        dryBtn.setBounds (480, 11, 48, 22);
+        in.setBounds (536, 2, 76, 40);
+        glide.setBounds (614, 2, 68, 40);
+        mix.setBounds (686, 2, 64, 40);
+        out.setBounds (754, 2, 76, 40);
+        osBox.setBounds (852, 11, 56, 22);
     }
 
     void tick()
@@ -254,13 +262,13 @@ public:
         else { g.fillRect (12.f, 28.f, 3.f, 10.f); g.fillRect (18.f, 28.f, 3.f, 10.f); }
         g.setColour (col::text); g.setFont (mono (10.f));
         g.drawText (juce::String (proc.hostBpm.load(), 1) + " BPM   " + juce::String (juce::jmax (1, bar)) + "." + juce::String (juce::jmax (1, beat)),
-                    26, 26, 124, 14, juce::Justification::centredLeft, false);
+                    26, 26, 140, 14, juce::Justification::centredLeft, false);
         g.setColour (col::dim); g.setFont (sans (9.f));
         g.drawText (proc.getTrackName().isEmpty() ? juce::String ("(no track name)") : proc.getTrackName(),
-                    150, 26, 104, 14, juce::Justification::centredLeft, true);
+                    170, 26, 120, 14, juce::Justification::centredLeft, true);
 
         g.setColour (col::dim); g.setFont (sans (8.5f, true));
-        g.drawText ("OS", 696, 11, 16, 22, juce::Justification::centredRight, false);
+        g.drawText ("OS", 834, 11, 16, 22, juce::Justification::centredRight, false);
 
         // meters
         auto meter = [&] (float x, float v)
@@ -272,15 +280,15 @@ public:
             g.setColour (db > -1.f ? col::red : db > -9.f ? col::amber : col::green);
             g.fillRoundedRectangle (x, y0 + h * (1.f - f), 7.f, h * f, 2.f);
         };
-        meter (772.f, dispL); meter (781.f, dispR);
+        meter ((float) getWidth() - 20.f, dispL); meter ((float) getWidth() - 11.f, dispR);
         g.setColour (col::dim); g.setFont (mono (7.f));
-        g.drawText ("L R", 768, 37, 24, 7, juce::Justification::centred, false);
+        g.drawText ("L R", getWidth() - 24, 37, 24, 7, juce::Justification::centred, false);
     }
 
 private:
     RackMorphProcessor& proc;
     FlatButton followBtn, autoBtn, dryBtn;
-    Knob glide, mix, out;
+    Knob in, glide, mix, out;
     std::unique_ptr<BA> followAtt, autoAtt;
     juce::ComboBox osBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> osAtt;
@@ -294,7 +302,8 @@ public:
     explicit Inspector (RackMorphProcessor& p)
         : proc (p), slotBypass ("ON", "BYP"), resetBtn ("Reset Strip"), loKeepBtn ("LOW KEEP"),
           modeBtn ("HP + LP", "BANDPASS"), hpSlope ("12 dB", "24 dB"), lpSlope ("12 dB", "24 dB"), bpSlope ("12 dB", "24 dB"), advBtn ("Edit"),
-          qLm ("LM Q"), qHm ("HM Q")
+          lfShape ("SHELF", "BELL"), hfShape ("SHELF", "BELL"),
+          qLm ("Q"), qHm ("Q"), scHp ("SC HP")
     {
         using namespace rm;
         for (int s = 0; s < NumSections; ++s)
@@ -305,6 +314,7 @@ public:
         }
         lockBtn[SecFilter].onClick = [this] { proc.setParamValue ("LockFilter", lockBtn[SecFilter].getToggleState() ? 1.f : 0.f); };
         lockBtn[SecEQ].onClick     = [this] { proc.setParamValue ("LockEQ", lockBtn[SecEQ].getToggleState() ? 1.f : 0.f); };
+        lockBtn[SecDyn].onClick    = [this] { proc.setParamValue ("LockDynamics", lockBtn[SecDyn].getToggleState() ? 1.f : 0.f); };
         lockBtn[SecMix].onClick    = [this]
         {
             const float v = lockBtn[SecMix].getToggleState() ? 1.f : 0.f;
@@ -334,6 +344,11 @@ public:
         bpSlope.onClick = [this] { proc.setSlotParam (proc.selectedSlot, BpSlope, bpSlope.getToggleState() ? 1.f : 0.f); };
         for (auto* b : { &modeBtn, &hpSlope, &lpSlope, &bpSlope }) addAndMakeVisible (*b);
 
+        lfShape.makeToggle(); hfShape.makeToggle(); lfShape.fontSize = hfShape.fontSize = 8.f;
+        lfShape.onClick = [this] { proc.setSlotParam (proc.selectedSlot, EqLowBell, lfShape.getToggleState() ? 1.f : 0.f); };
+        hfShape.onClick = [this] { proc.setSlotParam (proc.selectedSlot, EqHighBell, hfShape.getToggleState() ? 1.f : 0.f); };
+        addAndMakeVisible (lfShape); addAndMakeVisible (hfShape);
+
         // drive character + low-end protection (Output panel)
         driveBox.addItemList ({ "Console", "Tape", "Tube" }, 1);
         driveBox.setTooltip ("Drive character: Console (tanh), Tape (soft knee, loses highs), Tube (asymmetric, even harmonics)");
@@ -347,8 +362,8 @@ public:
         for (int i = 0; i < NumSlotParams; ++i)
         {
             if (info (i).kind == Discrete) continue;
-            if (i >= Direct) continue;   // sends and taps: shown as faders in the Mixer panel
-            if (i == EqLmQ || i == EqHmQ) continue;
+            if (i >= rm::Level) continue;   // sends and taps: shown as faders in the Mixer panel
+            if (i == EqLmQ || i == EqHmQ || i == rm::CompScHp) continue;
             knobs[i] = std::make_unique<Knob> (info (i).label);
             knobs[i]->setupSlotParam (i);
             knobs[i]->onChange = [this, i] (float v) { proc.setSlotParam (proc.selectedSlot, i, v); };
@@ -358,10 +373,18 @@ public:
         knobs[HpfRes]->setLabel ("HP Q"); knobs[LpfRes]->setLabel ("LP Q"); knobs[BpQ]->setLabel ("Q");
         for (int i : { EqLowFreq, EqLmFreq, EqHmFreq, EqHighFreq }) knobs[i]->setLabel (juce::String (info (i).label));
         knobs[EqLowGain]->setLabel ("LF"); knobs[EqLmGain]->setLabel ("LM"); knobs[EqHmGain]->setLabel ("HM"); knobs[EqHighGain]->setLabel ("HF");
-        static const char* faderLabels[8] = { "Out", "Rev", "Dly", "Mod", "Cmp", "Grit", "Rev B", "Dly B" };
+        knobs[CompThresh]->format  = [] (double v) { return v > -0.05 ? juce::String ("Off") : juce::String (v, 1) + "dB"; };
+        knobs[CompRatio]->format   = [] (double v) { return juce::String (v, 1) + ":1"; };
+        knobs[CompAttack]->format  = [] (double v) { return juce::String (v, v < 10.0 ? 1 : 0) + "ms"; };
+        knobs[CompRelease]->format = [] (double v) { return juce::String (juce::roundToInt (v)) + "ms"; };
+        knobs[CompRatio]->slider.setSkewFactorFromMidPoint (4.0);
+        knobs[CompAttack]->slider.setSkewFactorFromMidPoint (10.0);
+        knobs[CompRelease]->slider.setSkewFactorFromMidPoint (150.0);
+        knobs[MonoBass]->format = [] (double v) { return v < 1.0 ? juce::String ("Off") : juce::String (juce::roundToInt (juce::jmax (20.0, v))) + "Hz"; };
+        static const char* faderLabels[8] = { "Fader", "Rev A", "Dly A", "Mod", "Cmp", "Grit", "Rev B", "Dly B" };
         for (int k = 0; k < 8; ++k)
         {
-            const int p = k == 0 ? Direct : rm::sendParam (k - 1);
+            const int p = k == 0 ? (int) rm::Level : rm::sendParam (k - 1);
             faders[k] = std::make_unique<Fader> (faderLabels[k], k > 0);
             faders[k]->setupSlotParam (p);
             static const char* busIds[8] = { "Out", "Rev", "Dly", "Mod", "Cmp", "Grit", "RevB", "DlyB" };
@@ -374,6 +397,9 @@ public:
         qLm.onChange = [this] (float v) { proc.setSlotParam (proc.selectedSlot, EqLmQ, v); };
         qHm.onChange = [this] (float v) { proc.setSlotParam (proc.selectedSlot, EqHmQ, v); };
         addAndMakeVisible (qLm); addAndMakeVisible (qHm);
+        scHp.setTooltip ("Sidechain high-pass: the compressor ignores the lows below this frequency. Drag to set, double-click for off.");
+        scHp.onChange = [this] (float v) { proc.setSlotParam (proc.selectedSlot, rm::CompScHp, v); };
+        addAndMakeVisible (scHp);
         advBtn.onClick = [this] { if (onAdvFx) onAdvFx(); };
 
     }
@@ -399,7 +425,7 @@ public:
             }
         for (int k = 0; k < 8; ++k)
         {
-            faders[k]->setValue (sd.v[k == 0 ? Direct : rm::sendParam (k - 1)]);
+            faders[k]->setValue (sd.v[k == 0 ? (int) rm::Level : rm::sendParam (k - 1)]);
             if (k > 0) faders[k]->setTap ((int) std::lround (sd.v[rm::tapParam (k - 1)]));
             faders[k]->setAccent (accent);
             faders[k]->setAlpha (sd.bypassed || sd.secBypass[SecSends] ? 0.4f : 1.f);
@@ -411,6 +437,15 @@ public:
         loKeepBtn.fillOn = accent.withAlpha (0.25f); loKeepBtn.textColOn = accent;
         const float mixA = sd.bypassed || sd.secBypass[SecMix] ? 0.4f : 1.f;
         driveBox.setAlpha (mixA); loKeepBtn.setAlpha (mixA);
+        lfShape.setToggleState (sd.v[EqLowBell] > 0.5f, juce::dontSendNotification);
+        hfShape.setToggleState (sd.v[EqHighBell] > 0.5f, juce::dontSendNotification);
+        for (auto* b : { &lfShape, &hfShape })
+        {
+            b->fillOn = accent.withAlpha (0.25f); b->textColOn = accent;
+            b->setAlpha (sd.bypassed || sd.secBypass[SecEQ] ? 0.4f : 1.f);
+        }
+        scHp.setValue (sd.v[rm::CompScHp]); scHp.setAccent (accent);
+        scHp.setAlpha (sd.bypassed || sd.secBypass[SecDyn] ? 0.4f : 1.f);
         qLm.setValue (sd.v[EqLmQ]); qHm.setValue (sd.v[EqHmQ]);
         qLm.setAccent (accent); qHm.setAccent (accent);
         const bool bp = sd.v[FilterMode] > 0.5f;
@@ -435,6 +470,8 @@ public:
         auto P = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load() > 0.5f; };
         lockBtn[rm::SecFilter].setToggleState (P ("LockFilter"), juce::dontSendNotification);
         lockBtn[rm::SecEQ].setToggleState (P ("LockEQ"), juce::dontSendNotification);
+        lockBtn[rm::SecDyn].setToggleState (P ("LockDynamics"), juce::dontSendNotification);
+        repaint (panelRect[rm::SecDyn]);   // live gain reduction meter
         lockBtn[rm::SecMix].setToggleState (P ("LockDrive") && P ("LockStereo"), juce::dontSendNotification);
         lockBtn[rm::SecSends].setToggleState (P ("LockSends"), juce::dontSendNotification);
     }
@@ -442,8 +479,8 @@ public:
     void resized() override
     {
         using namespace rm;
-        const int px[4] = { 4, 144, 380, 524 }, pw[4] = { 136, 232, 140, 272 }, py = 34, ph = 170;
-        for (int i = 0; i < 4; ++i)
+        const int px[5] = { 4, 144, 380, 524, 668 }, pw[5] = { 136, 232, 140, 140, 272 }, py = 34, ph = 170;
+        for (int i = 0; i < NumSections; ++i)
         {
             panelRect[i] = { px[i], py, pw[i], ph };
             lockBtn[i].setBounds (px[i] + pw[i] - 8 - 34, py + 3, 34, 14);
@@ -470,7 +507,8 @@ public:
         // EQ
         {
             const int x = px[1], y = py;
-            qLm.setBounds (x + 8, y + 24, 104, 20); qHm.setBounds (x + 124, y + 24, 104, 20);
+            lfShape.setBounds (x + 6, y + 24, 46, 20);   qLm.setBounds (x + 56, y + 24, 58, 20);
+            qHm.setBounds (x + 118, y + 24, 58, 20);    hfShape.setBounds (x + 180, y + 24, 46, 20);
             const int gains[4] = { EqLowGain, EqLmGain, EqHmGain, EqHighGain };
             const int freqs[4] = { EqLowFreq, EqLmFreq, EqHmFreq, EqHighFreq };
             for (int i = 0; i < 4; ++i)
@@ -479,18 +517,25 @@ public:
                 knobs[freqs[i]]->setBounds (x + 4 + i * 57, y + 110, 56, 56);
             }
         }
+        // dynamics (the gain reduction meter is painted in the top row)
+        {
+            const int x = px[SecDyn], y = py;
+            scHp.setBounds (x + 82, y + 24, 52, 20);
+            knobs[CompThresh]->setBounds (x + 12, y + 50, 56, 56);  knobs[CompRatio]->setBounds (x + 72, y + 50, 56, 56);
+            knobs[CompAttack]->setBounds (x + 12, y + 110, 56, 56); knobs[CompRelease]->setBounds (x + 72, y + 110, 56, 56);
+        }
         // mix
         {
-            const int x = px[2], y = py;
+            const int x = px[SecMix], y = py;
             driveBox.setBounds (x + 6, y + 24, 72, 20);   loKeepBtn.setBounds (x + 82, y + 24, 52, 20);
             knobs[Drive]->setBounds (x + 12, y + 50, 56, 56);  knobs[Width]->setBounds (x + 72, y + 50, 56, 56);   // same knob size and rows as the EQ panel
-            knobs[Pan]->setBounds   (x + 12, y + 110, 56, 56); knobs[Trim]->setBounds  (x + 72, y + 110, 56, 56);
+            knobs[Pan]->setBounds   (x + 12, y + 110, 56, 56); knobs[MonoBass]->setBounds (x + 72, y + 110, 56, 56);
         }
         // sends
         {
-            const int x = px[3], y = py;
+            const int x = px[SecSends], y = py;
             advBtn.setBounds (x + 70, y + 3, 44, 14);
-            // display order: Out, Delay A, Delay B, Reverb A, Reverb B, Mod, Comp, Grit (fader index k: 0 Out, 1 Rev, 2 Dly, 3 Mod, 4 Cmp, 5 Grit, 6 Rev B, 7 Dly B)
+            // display order: Fader, Delay A, Delay B, Reverb A, Reverb B, Mod, Comp, Grit (fader index k: 0 Fader, 1 Rev, 2 Dly, 3 Mod, 4 Cmp, 5 Grit, 6 Rev B, 7 Dly B)
             static const int faderAt[8] = { 0, 2, 7, 1, 6, 3, 4, 5 };
             for (int j = 0; j < 8; ++j) faders[faderAt[j]]->setBounds (x + 4 + j * 33, y + 24, 33, 142);
         }
@@ -508,10 +553,10 @@ public:
         g.setColour (col::text); g.setFont (mono (11.f, true));
         g.drawText ("Slot " + juce::String (s).paddedLeft ('0', 2), 26, 5, 58, 20, juce::Justification::centredLeft, false);
         g.setColour (col::dim); g.setFont (sans (9.f));
-        g.drawText ("Focused strip inspector  -  click a slot card to edit it", 480, 5, 310, 20, juce::Justification::centredRight, false);
+        g.drawText ("Focused strip inspector  -  click a slot card to edit it", getWidth() - 320, 5, 310, 20, juce::Justification::centredRight, false);
 
-        static const char* titles[4] = { "FILTER", "EQ", "OUTPUT", "MIXER" };
-        for (int i = 0; i < 4; ++i)
+        static const char* titles[NumSections] = { "FILTER", "EQ", "DYNAMICS", "OUTPUT", "MIXER" };
+        for (int i = 0; i < NumSections; ++i)
         {
             auto r = panelRect[i].toFloat();
             const bool byp = proc.project.slots[s].secBypass[i] || proc.project.slots[s].bypassed;
@@ -520,7 +565,22 @@ public:
             g.setColour ((byp ? col::dim : accent));
             g.fillRoundedRectangle (r.getX() + 8.f, r.getY() + 7.f, 3.f, 8.f, 1.f);
             g.setColour (byp ? col::dim : col::text); g.setFont (sans (9.f, true));
-            g.drawText (titles[i], (int) r.getX() + 16, (int) r.getY() + 3, (int) r.getWidth() - 90, 16, juce::Justification::centredLeft, false);
+            g.drawText (titles[i], (int) r.getX() + 16, (int) r.getY() + 3, (int) r.getWidth() - 80, 16, juce::Justification::centredLeft, false);
+        }
+
+        {   // gain reduction of the strip compressor, 0 .. -18 dB, growing from the right
+            const auto r = panelRect[SecDyn].toFloat();
+            const juce::Rectangle<float> box (r.getX() + 6.f, r.getY() + 24.f, 72.f, 20.f);
+            g.setColour (col::surface2); g.fillRoundedRectangle (box, 3.f);
+            g.setColour (col::border);   g.drawRoundedRectangle (box, 3.f, 1.f);
+            g.setColour (col::dim); g.setFont (sans (8.5f, true));
+            g.drawText ("GR", box.toNearestInt().withTrimmedLeft (5).withTrimmedBottom (4), juce::Justification::centredLeft, false);
+            const float gr = proc.dynGrDb.load(), f = juce::jlimit (0.f, 1.f, -gr / 18.f);
+            g.setColour (col::text); g.setFont (mono (9.f));
+            g.drawText (juce::String (gr, 1), box.toNearestInt().withTrimmedRight (5).withTrimmedBottom (4), juce::Justification::centredRight, false);
+            const juce::Rectangle<float> bar (box.getX() + 5.f, box.getBottom() - 5.f, box.getWidth() - 10.f, 3.f);   // under the read-out
+            g.setColour (col::bg); g.fillRoundedRectangle (bar, 1.5f);
+            g.setColour (accent);  g.fillRoundedRectangle (bar.withLeft (bar.getRight() - bar.getWidth() * f), 1.5f);
         }
     }
 
@@ -528,22 +588,24 @@ private:
     using enum_t = int;
     RackMorphProcessor& proc;
     std::unique_ptr<Knob> knobs[rm::NumSlotParams];
-    FlatButton secBypass[4] = { FlatButton ("ON"), FlatButton ("ON"), FlatButton ("ON"), FlatButton ("ON") };
-    FlatButton lockBtn[4]   = { FlatButton ("LOCK"), FlatButton ("LOCK"), FlatButton ("LOCK"), FlatButton ("LOCK") };
-    FlatButton slotBypass, resetBtn, modeBtn, hpSlope, lpSlope, bpSlope, advBtn, loKeepBtn;
+    FlatButton secBypass[rm::NumSections] = { FlatButton ("ON"), FlatButton ("ON"), FlatButton ("ON"), FlatButton ("ON"), FlatButton ("ON") };
+    FlatButton lockBtn[rm::NumSections]   = { FlatButton ("LOCK"), FlatButton ("LOCK"), FlatButton ("LOCK"), FlatButton ("LOCK"), FlatButton ("LOCK") };
+    FlatButton slotBypass, resetBtn, modeBtn, hpSlope, lpSlope, bpSlope, advBtn, loKeepBtn, lfShape, hfShape;
     juce::ComboBox driveBox;
     bool refreshing = false;
     QSelector qLm, qHm;
+    HzSelector scHp;
     std::unique_ptr<Fader> faders[8];   // Direct + the seven send levels (with tap chips)
     juce::TextEditor nameEd;
-    juce::Rectangle<int> panelRect[4];
+    juce::Rectangle<int> panelRect[rm::NumSections];
     static constexpr int FilterMode = rm::FilterMode, HpfSlope = rm::HpfSlope, LpfSlope = rm::LpfSlope, BpFreq = rm::BpFreq, BpQ = rm::BpQ, BpSlope = rm::BpSlope;
     static constexpr int HpfFreq = rm::HpfFreq, LpfFreq = rm::LpfFreq, HpfRes = rm::HpfRes, LpfRes = rm::LpfRes;
-    static constexpr int EqLmQ = rm::EqLmQ, EqHmQ = rm::EqHmQ;
+    static constexpr int EqLmQ = rm::EqLmQ, EqHmQ = rm::EqHmQ, EqLowBell = rm::EqLowBell, EqHighBell = rm::EqHighBell;
     static constexpr int EqLowGain = rm::EqLowGain, EqLmGain = rm::EqLmGain, EqHmGain = rm::EqHmGain, EqHighGain = rm::EqHighGain;
     static constexpr int EqLowFreq = rm::EqLowFreq, EqLmFreq = rm::EqLmFreq, EqHmFreq = rm::EqHmFreq, EqHighFreq = rm::EqHighFreq;
-    static constexpr int Drive = rm::Drive, Width = rm::Width, Pan = rm::Pan, Trim = rm::Trim;
-    static constexpr int Direct = rm::Direct, SendSat = rm::SendSat, TapReverb = rm::TapReverb;
+    static constexpr int Drive = rm::Drive, Width = rm::Width, Pan = rm::Pan, MonoBass = rm::MonoBass;
+    static constexpr int CompThresh = rm::CompThresh, CompRatio = rm::CompRatio, CompAttack = rm::CompAttack, CompRelease = rm::CompRelease;
+    static constexpr int SendSat = rm::SendSat, TapReverb = rm::TapReverb;
     static constexpr int SecSends = rm::SecSends;
 };
 
@@ -698,7 +760,7 @@ public:
 
     void resized() override
     {
-        panel = { 30, 70, 740, 290 };
+        panel = { (getWidth() - 740) / 2, 70, 740, 290 };
         closeBtn.setBounds (panel.getRight() - 72, panel.getY() + 10, 60, 20);
         for (size_t i = 0; i < tabs.size(); ++i)
             {

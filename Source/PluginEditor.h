@@ -22,7 +22,7 @@ private:
     RackMorphProcessor& proc;
     bool sizeTracking = false;   // only remember sizes once construction has finished
     ui::RMLookAndFeel lnf;
-    juce::Component content;   // fixed 800x600 layout, scaled to the editor size
+    juce::Component content;   // fixed-size layout, scaled to the editor size
     ui::HeaderBar header;
     std::array<std::unique_ptr<ui::SlotCard>, 8> cards;
     ui::Inspector inspector;

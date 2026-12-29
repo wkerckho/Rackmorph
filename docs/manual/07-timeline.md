@@ -35,8 +35,8 @@ A new node starts with **Linear Blend** towards the next one.
 ## What happens during a morph
 
 - Frequencies move on a logarithmic scale, so a sweep sounds even.
-- Gains, Q, drive, width, pan, trim and send levels move linearly.
-- Switches (filter mode, slopes, drive type, Low Keep, send taps) crossfade instead of jumping.
+- Gains, Q, drive, compressor settings, width, mono bass, pan, fader and send levels move linearly.
+- Switches (filter mode, slopes, LF and HF shape, drive type, Low Keep, send taps) crossfade instead of jumping.
 - A bypassed slot or section counts as neutral.
 
 When the transport starts, RackMorph clears old delay and reverb tails. When it starts, jumps or loops, the strip goes straight to the settings for the new position without gliding there.
@@ -47,7 +47,7 @@ When the transport starts, RackMorph clears old delay and reverb tails. When it 
 
 For example: the active slot is 01 and you lock the EQ. The timeline still moves filters, drive and sends through the slots, but the EQ stays that of slot 01.
 
-The lock in the **Output** panel holds drive, type, Low Keep, width, pan and trim. The lock in the **Mixer** panel holds all faders and send taps.
+The lock in the **Output** panel holds drive, type, Low Keep, width, mono bass and pan. The lock in the **Dynamics** panel holds the compressor. The lock in the **Mixer** panel holds all faders and send taps.
 
 ## Markers
 

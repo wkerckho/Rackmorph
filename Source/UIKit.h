@@ -41,6 +41,7 @@ inline juce::String fmtParam (int p, double v)
         const int a = juce::roundToInt (std::abs (v) * 100.0);
         return a == 0 ? juce::String ("C") : juce::String (v < 0 ? "L" : "R") + juce::String (a);
     }
+    if ((p == rm::HpfFreq && v <= 20.05) || (p == rm::LpfFreq && v >= 19995.0)) return "Off";
     const juce::String u (i.unit);
     if (u == "Hz") return fmtHz (v);
     if (u == "dB") return (v > 0.05 ? "+" : "") + juce::String (v, 1) + "dB";
@@ -325,9 +326,49 @@ private:
     juce::String name; float value = 1.f, dragStartValue = 1.f; bool dragged = false; Colour accent { 0xfff97316 };
 };
 
+// ------------------------------------------------------------------- HzSelector ---
+// Compact frequency box with an "off" position: vertical drag from Off through 20 .. 500 Hz, double-click for Off.
+class HzSelector : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit HzSelector (const juce::String& n) : name (n) {}
+    std::function<void (float)> onChange;
+    void setAccent (Colour c) { accent = c; repaint(); }
+    void setValue (float v) { value = v; repaint(); }
+
+    void paint (Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (col::surface2); g.fillRoundedRectangle (b, 3.f);
+        g.setColour (col::border);   g.drawRoundedRectangle (b, 3.f, 1.f);
+        g.setFont (sans (8.f, true)); g.setColour (col::dim);
+        g.drawText (name, getLocalBounds().withTrimmedLeft (4), juce::Justification::centredLeft, false);
+        const bool off = value < 1.f;
+        g.setFont (mono (9.f)); g.setColour (off ? col::dim : accent);
+        g.drawText (off ? juce::String ("Off") : juce::String (juce::roundToInt (juce::jmax (20.f, value))),
+                    getLocalBounds().withTrimmedRight (4), juce::Justification::centredRight, false);
+    }
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        start = value < 1.f ? 0.f : kOffZone + (1.f - kOffZone) * std::log (juce::jmax (20.f, value) / 20.f) / std::log (25.f);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (e.getDistanceFromDragStartY() == 0) return;
+        const float t = juce::jlimit (0.f, 1.f, start - (float) e.getDistanceFromDragStartY() / 150.f);
+        set (t < kOffZone ? 0.f : 20.f * std::pow (25.f, (t - kOffZone) / (1.f - kOffZone)));
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override { set (0.f); }
+
+private:
+    static constexpr float kOffZone = 0.05f;
+    void set (float v) { value = v; repaint(); if (onChange) onChange (v); }
+    juce::String name; float value = 0.f, start = 0.f; Colour accent { 0xfff97316 };
+};
+
 // ----------------------------------------------------------------------- Fader ---
 // Vertical level fader with read-out, label and (optionally) a "send tap" chip underneath.
-// Tap points follow the channel strip's signal flow: 0 input, 1 post-filter, 2 post-EQ, 3 post-output.
+// Tap points follow the channel strip's signal flow: 0 input, 1 post-filter, 2 post-EQ, 3 pre-fader, 4 post-fader.
 class Fader : public juce::Component
 {
 public:
@@ -348,9 +389,14 @@ public:
     void setupSlotParam (int p)
     {
         const auto& i = rm::info (p);
-        slider.setRange (i.mn, i.mx, 0.0);
+        juce::NormalisableRange<double> r (i.mn, i.mx);
+        if (p == rm::Level) r.setSkewForCentre (-12.0);   // 0 dB sits three quarters of the way up
+        slider.setNormalisableRange (r);
         slider.setDoubleClickReturnValue (true, i.def);
-        format = [p] (double v) { return fmtParam (p, v); };
+        if (p == rm::Level)   // no unit: the column is narrow
+            format = [] (double v) { return v <= rm::kFaderOffDb + 0.05 ? juce::String ("-inf") : (v > 0.05 ? "+" : "") + juce::String (v, 1); };
+        else
+            format = [p] (double v) { return fmtParam (p, v); };
     }
     // solo / mute are global host parameters (monitoring), not per-slot values
     void attachSoloMute (juce::AudioProcessorValueTreeState& a, const juce::String& soloId, const juce::String& muteId)
@@ -360,14 +406,14 @@ public:
     }
 
     void setValue (double v) { slider.setValue (v, juce::dontSendNotification); repaint(); }
-    void setTap (int t) { tap = juce::jlimit (0, 3, t); repaint(); }
+    void setTap (int t) { tap = juce::jlimit (0, 4, t); repaint(); }
     void setAccent (Colour c) { slider.setColour (juce::Slider::trackColourId, c); repaint(); }
 
-    static const char* tapShort (int t) { static const char* n[] = { "IN", "FLT", "EQ", "OUT" }; return n[juce::jlimit (0, 3, t)]; }
+    static const char* tapShort (int t) { static const char* n[] = { "IN", "FLT", "EQ", "PRE", "POST" }; return n[juce::jlimit (0, 4, t)]; }
     static Colour tapColour (int t)
     {
-        static const Colour c[] = { Colour (0xffa1a1aa), Colour (0xff38bdf8), Colour (0xffa3e635), Colour (0xfffb923c) };
-        return c[juce::jlimit (0, 3, t)];
+        static const Colour c[] = { Colour (0xffa1a1aa), Colour (0xff38bdf8), Colour (0xffa3e635), Colour (0xffc084fc), Colour (0xfffb923c) };
+        return c[juce::jlimit (0, 4, t)];
     }
 
     juce::Rectangle<int> chipRect() const { return { 2, getHeight() - 15, getWidth() - 4, 14 }; }
@@ -405,8 +451,8 @@ public:
         if (! hasTap || ! chipRect().contains (e.getPosition())) return;
         juce::PopupMenu m;
         m.addSectionHeader (label + " bus listens at:");
-        static const char* names[] = { "Input (before everything)", "Post-Filter", "Post-EQ", "Post-Output (default)" };
-        for (int i = 0; i < 4; ++i) m.addItem (i + 1, names[i], true, i == tap);
+        static const char* names[] = { "Input (before the strip)", "Post-Filter", "Post-EQ", "Pre-Fader", "Post-Fader (default)" };
+        for (int i = 0; i < 5; ++i) m.addItem (i + 1, names[i], true, i == tap);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (chipRect())),
                          [this] (int r) { if (r > 0) { setTap (r - 1); if (onTap) onTap (tap); } });
     }
@@ -420,6 +466,6 @@ public:
 private:
     juce::String label;
     bool hasTap;
-    int tap = 3;
+    int tap = 4;
     std::unique_ptr<BA> soloAtt, muteAtt;
 };} // namespace ui

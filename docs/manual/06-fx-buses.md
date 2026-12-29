@@ -45,7 +45,7 @@ Two identical algorithmic reverbs.
 | Second knob | Depends on the mode: **Width** (chorus, vibrato), **Feedback** (flanger), **Resonance** (phaser), **Shape**, sine to square (tremolo, auto-pan). |
 | **Tone** | Darkens or brightens the effect. |
 
-> **Tip:** Tremolo and auto-pan are made to work with the direct signal: with **Out** at 100 % and **Mod** at 100 %, the sum is the fully modulated sound.
+> **Tip:** Tremolo and auto-pan are made to work with the direct signal: with the **Fader** at 0 dB and **Mod** at 100 %, the sum is the fully modulated sound.
 
 ## Crush Comp
 
@@ -53,7 +53,7 @@ A parallel compressor, stereo-linked, with a fixed 3 ms attack and a soft knee. 
 
 ![The bus editor showing Crush Comp and its gain reduction meter](images/06-fx-comp.png)
 
-**Threshold**, **Ratio** and **Release** set the compression; **Drive** adds the harmonics of compressor hardware and **Output** makes up the lost level. The meter shows the gain reduction.
+**Threshold**, **Ratio** and **Release** set the compression; **Drive** adds the harmonics of compressor hardware and With [Auto-Gain](03-header-bar.md#auto-gain) on, make-up gain for the threshold and ratio is added automatically; **Output** trims the level on top of that. The meter shows the gain reduction.
 
 ## Grit Bus
 

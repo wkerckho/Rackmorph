@@ -13,14 +13,18 @@ enum SlotParam
 {
     FilterMode = 0, HpfFreq, HpfRes, HpfSlope, LpfFreq, LpfRes, LpfSlope, BpFreq, BpQ, BpSlope,
     EqLowFreq, EqLowGain, EqLmFreq, EqLmGain, EqLmQ, EqHmFreq, EqHmGain, EqHmQ, EqHighFreq, EqHighGain,
-    Drive, DriveType, DriveLoKeep, Width, Pan, Trim,   // DriveType: 0 console, 1 tape, 2 tube. DriveLoKeep: 1 = bass is cut before the shaper and restored after
-    Direct, SendReverb, SendDelay, SendMod, SendComp, SendSat,
-    TapReverb, TapDelay, TapMod, TapComp, TapSat,      // where each send bus listens: 0 input, 1 post-filter, 2 post-EQ, 3 post-output
+    EqLowBell, EqHighBell,   // 0 = shelf, 1 = bell
+    CompThresh, CompRatio, CompAttack, CompRelease, CompScHp,   // strip compressor. CompThresh at 0 dB = off; CompScHp: detector high-pass, 0 = off
+    Drive, DriveType, DriveLoKeep, Width, Pan, MonoBass,   // DriveType: 0 console, 1 tape, 2 tube. DriveLoKeep: 1 = bass is cut before the shaper and restored after
+    Level, SendReverb, SendDelay, SendMod, SendComp, SendSat,   // Level: the channel fader in dB, kFaderOffDb = silent
+    TapReverb, TapDelay, TapMod, TapComp, TapSat,      // where each send bus listens: 0 input, 1 post-filter, 2 post-EQ, 3 pre-fader, 4 post-fader
     SendReverbB, SendDelayB, TapReverbB, TapDelayB,    // second reverb and delay bus
     NumSlotParams
 };
 
-enum Section { SecFilter = 0, SecEQ, SecMix, SecSends, NumSections };
+constexpr float kFaderOffDb = -60.f;   // bottom of the channel fader: -infinity
+
+enum Section { SecFilter = 0, SecEQ, SecDyn, SecMix, SecSends, NumSections };
 enum Kind { Linear, LogFreq, Discrete };
 
 struct ParamInfo
@@ -52,27 +56,34 @@ inline const ParamInfo& info (int p)
         { "eqHighMidQ",  "HM Q",    0.5f,   4.f,     1.f,     Linear,   SecEQ,     "" },
         { "eqHighFreq",  "HF Hz",   3000.f, 16000.f, 10000.f, LogFreq,  SecEQ,     "Hz" },
         { "eqHighGain",  "HF",      -15.f,  15.f,    0.f,     Linear,   SecEQ,     "dB" },
+        { "eqLowBell",   "LF Shape", 0.f,   1.f,     0.f,     Discrete, SecEQ,     "" },
+        { "eqHighBell",  "HF Shape", 0.f,   1.f,     0.f,     Discrete, SecEQ,     "" },
+        { "compThresh",  "Thresh",  -48.f,  0.f,     0.f,     Linear,   SecDyn,    "dB" },
+        { "compRatio",   "Ratio",   1.f,    20.f,    4.f,     Linear,   SecDyn,    ":1" },
+        { "compAttack",  "Attack",  0.1f,   100.f,   20.f,    Linear,   SecDyn,    "ms" },
+        { "compRelease", "Release", 10.f,   1000.f,  120.f,   Linear,   SecDyn,    "ms" },
+        { "compScHp",    "SC HP",   0.f,    500.f,   0.f,     Linear,   SecDyn,    "Hz" },
         { "drive",       "Drive",   0.f,    100.f,   0.f,     Linear,   SecMix,    "%" },
         { "driveType",   "Type",    0.f,    2.f,     0.f,     Discrete, SecMix,    "" },
         { "driveLoKeep", "Low Keep",0.f,    1.f,     0.f,     Discrete, SecMix,    "" },
         { "width",       "Width",   0.f,    200.f,   100.f,   Linear,   SecMix,    "%" },
         { "pan",         "Pan",     -1.f,   1.f,     0.f,     Linear,   SecMix,    "" },
-        { "trim",        "Trim",    -12.f,  12.f,    0.f,     Linear,   SecMix,    "dB" },
-        { "direct",      "Direct",  0.f,    100.f,   100.f,   Linear,   SecSends,  "%" },
+        { "monoBass",    "Mono Bass", 0.f,  300.f,   0.f,     Linear,   SecMix,    "Hz" },
+        { "fader",       "Fader",   kFaderOffDb, 10.f, 0.f,   Linear,   SecSends,  "dB" },
         { "sendReverb",  "Reverb",  0.f,    100.f,   0.f,     Linear,   SecSends,  "%" },
         { "sendDelay",   "Delay",   0.f,    100.f,   0.f,     Linear,   SecSends,  "%" },
         { "sendMod",     "Mod",     0.f,    100.f,   0.f,     Linear,   SecSends,  "%" },
         { "sendComp",    "Comp",    0.f,    100.f,   0.f,     Linear,   SecSends,  "%" },
         { "sendSat",     "Grit",    0.f,    100.f,   0.f,     Linear,   SecSends,  "%" },
-        { "tapReverb",   "Rev Tap", 0.f,    3.f,     3.f,     Discrete, SecSends,  "" },
-        { "tapDelay",    "Dly Tap", 0.f,    3.f,     3.f,     Discrete, SecSends,  "" },
-        { "tapMod",      "Mod Tap", 0.f,    3.f,     3.f,     Discrete, SecSends,  "" },
-        { "tapComp",     "Cmp Tap", 0.f,    3.f,     3.f,     Discrete, SecSends,  "" },
-        { "tapSat",      "Grt Tap", 0.f,    3.f,     3.f,     Discrete, SecSends,  "" },
+        { "tapReverb",   "Rev Tap", 0.f,    4.f,     4.f,     Discrete, SecSends,  "" },
+        { "tapDelay",    "Dly Tap", 0.f,    4.f,     4.f,     Discrete, SecSends,  "" },
+        { "tapMod",      "Mod Tap", 0.f,    4.f,     4.f,     Discrete, SecSends,  "" },
+        { "tapComp",     "Cmp Tap", 0.f,    4.f,     4.f,     Discrete, SecSends,  "" },
+        { "tapSat",      "Grt Tap", 0.f,    4.f,     4.f,     Discrete, SecSends,  "" },
         { "sendReverbB", "Reverb B",0.f,    100.f,   0.f,     Linear,   SecSends,  "%" },
         { "sendDelayB",  "Delay B", 0.f,    100.f,   0.f,     Linear,   SecSends,  "%" },
-        { "tapReverbB",  "RvB Tap", 0.f,    3.f,     3.f,     Discrete, SecSends,  "" },
-        { "tapDelayB",   "DlB Tap", 0.f,    3.f,     3.f,     Discrete, SecSends,  "" },
+        { "tapReverbB",  "RvB Tap", 0.f,    4.f,     4.f,     Discrete, SecSends,  "" },
+        { "tapDelayB",   "DlB Tap", 0.f,    4.f,     4.f,     Discrete, SecSends,  "" },
     };
     return t[p];
 }
@@ -83,13 +94,14 @@ inline int sendParam (int bus) { return bus < 5 ? SendReverb + bus : SendReverbB
 inline int tapParam  (int bus) { return bus < 5 ? TapReverb + bus  : TapReverbB + (bus - 5); }
 
 // Lock groups map onto the Lock* host parameters.
-enum LockGroup { LockFilterG = 0, LockEQG, LockDriveG, LockStereoG, LockSendsG, NumLockGroups };
+enum LockGroup { LockFilterG = 0, LockEQG, LockDynG, LockDriveG, LockStereoG, LockSendsG, NumLockGroups };
 inline int lockGroup (int p)
 {
     if (p < EqLowFreq) return LockFilterG;
-    if (p <= EqHighGain) return LockEQG;
-    if (p >= Drive && p <= DriveLoKeep) return LockDriveG;
-    if (p <= Trim) return LockStereoG;
+    if (p <= EqHighBell) return LockEQG;
+    if (p <= CompScHp) return LockDynG;
+    if (p <= DriveLoKeep) return LockDriveG;
+    if (p <= MonoBass) return LockStereoG;
     return LockSendsG;
 }
 
@@ -113,7 +125,7 @@ struct SlotDsp
 {
     float v[NumSlotParams];
     bool bypassed = false;
-    bool secBypass[NumSections] = { false, false, false, false };
+    bool secBypass[NumSections] = {};
 
     SlotDsp() { resetValues(); }
     void resetValues() { for (int p = 0; p < NumSlotParams; ++p) v[p] = info (p).def; }
@@ -136,6 +148,12 @@ inline float effValue (const ProjectState& ps, int slot, int p)
     if (slot == 0 || s.bypassed || s.secBypass[info (p).sec]) return info (p).def;
     return s.v[p];
 }
+
+// The high-pass and low-pass are out of the circuit at the end of their range. They fade in over the first couple of Hz
+// (high-pass) or the first kHz (low-pass), so a morph into or out of "off" does not jump.
+constexpr double kFixedBellQ = 0.7;   // LF and HF in bell mode
+inline float hpfAmount (double hz) { return (float) std::clamp ((hz - 20.0) / 2.0, 0.0, 1.0); }
+inline float lpfAmount (double hz) { return (float) std::clamp ((20000.0 - hz) / 1000.0, 0.0, 1.0); }
 
 inline float shapeCurve (float u, int curve)
 {

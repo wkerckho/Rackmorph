@@ -47,7 +47,9 @@ public:
     SlotMeta meta[rm::kNumSlots];
     std::vector<Node> nodes;
     std::vector<Marker> markers;
-    int selectedSlot = 1, zoomBars = 8, editorWidth = 800;
+    // size of the fixed layout; the editor scales it to the window
+    static constexpr int kDesignW = 944, kDesignH = 600, kMinEditorW = 755, kMaxEditorW = 2266;
+    int selectedSlot = 1, zoomBars = 8, editorWidth = kDesignW;
     double snapBeats = 0.25;
 
     void commit (bool notify = true);
@@ -71,7 +73,7 @@ public:
     juce::String getTrackName() const { const juce::SpinLock::ScopedLockType l (nameLock); return trackName; }
 
     // ---- telemetry (audio -> UI) ----
-    std::atomic<float> peakL { 0.f }, peakR { 0.f }, grDb { 0.f }, morphT { 0.f };
+    std::atomic<float> peakL { 0.f }, peakR { 0.f }, grDb { 0.f }, dynGrDb { 0.f }, morphT { 0.f };
     std::atomic<int> morphA { 0 }, morphB { 0 };
     std::atomic<double> hostPpq { 0.0 }, hostBpm { 120.0 }, beatsPerBar { 4.0 };
     std::atomic<bool> hostPlaying { false };
@@ -94,8 +96,8 @@ private:
 
     // ---- audio thread ----
     static constexpr int kChunk = 512, kSub = 32;
-    enum Ctrl { C_Drive, C_Gain, C_Width, C_Pan, C_Rev, C_Dly, C_Mod, C_Cmp, C_Sat, C_Direct,
-                C_TapRev, C_TapDly, C_TapMod, C_TapCmp, C_TapSat, C_DrvType, C_LoKeep, C_RevB, C_DlyB, C_TapRevB, C_TapDlyB, NumCtrl };
+    enum Ctrl { C_Drive, C_Gain, C_Width, C_Pan, C_Rev, C_Dly, C_Mod, C_Cmp, C_Sat, C_Level,
+                C_TapRev, C_TapDly, C_TapMod, C_TapCmp, C_TapSat, C_DrvType, C_LoKeep, C_RevB, C_DlyB, C_TapRevB, C_TapDlyB, C_Mono, NumCtrl };
 
     struct FxParams
     {
@@ -121,13 +123,13 @@ private:
     float cur[rm::NumSlotParams] {}, tgt[rm::NumSlotParams] {};
     bool firstBlock = true, wasMoving = false, ctrlInit = false;
     float prevCtrl[NumCtrl] {};
-    float prevMix = 1.f, prevOut = 1.f, prevGate[8] { 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f };
+    float prevIn = 1.f, prevMix = 1.f, prevOut = 1.f, prevGate[8] { 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f };
     float tauGlideMs = 25.f;
     bool wasPlaying = false, flushBuses = false;   // clear reverb / delay / modulation tails when playback starts
     double lastCallMs = 0.0, expectedBeat = -1.0;
     void resetBusTails() { for (auto& r : reverb) r.reset(); for (auto& d : dly) d.reset(); mod.reset(); comp.grDb = 0.f; }
 
-    rm::dsp::Biquad hp1, hp2, lp1, lp2, eqLow, eqLm, eqHm, eqHigh;
+    rm::dsp::Biquad hp1, hp2, lp1, lp2, eqLow, eqLm, eqHm, eqHigh, eqLowPeak, eqHighPeak, scHp;
     rm::dsp::SvfBandpass svf, svf2;
     juce::dsp::Oversampling<float> os2 { 2, 1, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true };
     juce::dsp::Oversampling<float> os4 { 2, 2, juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true };
@@ -135,6 +137,9 @@ private:
     float dcX[2] {}, dcY[2] {}, tapeLp[2] {};
     rm::dsp::Biquad loPre, loPost;      // "Low Keep": inverse low shelves around the drive shaper
     float lastLoKeep = -1.f;
+    rm::dsp::StereoComp stripComp;      // the strip compressor (the Crush Comp bus has its own)
+    rm::dsp::Biquad monoAp, monoHp1, monoHp2;   // "Mono Bass"
+    float lastMono = -1.f;
 
     rm::dsp::Reverb reverb[2];
     rm::dsp::StereoDelay dly[2];
@@ -147,9 +152,10 @@ private:
 
     std::array<std::vector<float>, NumCtrl> ctrl;
     std::vector<float> dryBuf[2];
+    std::vector<float> monoRight;   // the second channel of a mono-out instance
 
     // cached parameter pointers
-    std::atomic<float> *pActive, *pFollow, *pGlide, *pAutoGain, *pMix, *pOut, *pLock[rm::NumLockGroups],
+    std::atomic<float> *pActive, *pFollow, *pGlide, *pAutoGain, *pMix, *pIn, *pOut, *pLock[rm::NumLockGroups],
         *pOs, *pMute[8], *pSolo[8], *pModMode, *pModSync, *pModDiv, *pModRate, *pModDepth, *pModAmount, *pModTone,
         *pCompThresh, *pCompRatio, *pCompRel, *pCompDrive, *pCompOut, *pSatFlavor, *pSatDrive, *pSatFocus, *pSatTilt;
 
