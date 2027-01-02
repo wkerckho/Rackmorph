@@ -23,7 +23,7 @@ The seven effect buses are shared by all slots: two delays, two reverbs, a modul
 1. Shape a sound in slot 1, a different one in slot 2, and so on.
 2. Audition each slot with its speaker button.
 3. Double-click the timeline to place nodes: each node says *at this moment, be this slot*.
-4. Right-click the line between two nodes to choose how one turns into the other.
+4. Right-click the block between two nodes to choose how one slot turns into the next.
 
 ## Formats and requirements
 

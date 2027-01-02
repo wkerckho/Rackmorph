@@ -821,7 +821,7 @@ int main()
             setComp (p, 1, -12.f, 2.f, 10.f, 100.f, 0.f);
             setComp (p, 2, -36.f, 8.f, 30.f, 300.f, 200.f);
             setComp (p, 3, -24.f, 5.f, 20.f, 200.f, 100.f);
-            if (morph) { p.addNode (0.0, 1); p.addNode (16.0, 2); if (lock) p.setParamValue ("LockDynamics", 1.f); }
+            if (morph) { p.setNodeTransition (p.addNode (0.0, 1), 1); p.addNode (16.0, 2); if (lock) p.setParamValue ("LockDynamics", 1.f); }
             else       p.setParamValue ("FollowTimeline", 0.f);
             p.setParamValue ("ActiveSlot", morph ? 1.f : 3.f);
             head.ppq = 8.0;
@@ -886,7 +886,9 @@ int main()
         FakeHead head; p.setPlayHead (&head);
         p.setSlotParam (1, rm::EqHighGain, 0.f);
         p.setSlotParam (2, rm::Drive, 60.f);
-        p.addNode (0.0, 1); p.addNode (16.0, 2);
+        const int first = p.addNode (0.0, 1); p.addNode (16.0, 2);
+        check (p.nodes[0].transition == 0, "timeline: a new node steps by default");
+        p.setNodeTransition (first, 1);
         head.ppq = 7.9;
         run (p, 4, 0.3, &head, 0.001);
         check (p.morphA.load() == 1 && p.morphB.load() == 2, "morph: slots A=1 B=2 published");

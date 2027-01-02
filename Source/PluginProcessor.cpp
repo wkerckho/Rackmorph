@@ -297,7 +297,7 @@ void RackMorphProcessor::setSlotName (int slot, const juce::String& n) { if (slo
 int RackMorphProcessor::addNode (double beat, int slot)
 {
     if ((int) nodes.size() >= kMaxNodes) return -1;
-    nodes.push_back ({ nextId, juce::jmax (0.0, beat), juce::jlimit (0, 8, slot), 1 });
+    nodes.push_back ({ nextId, juce::jmax (0.0, beat), juce::jlimit (0, 8, slot), 0 });   // new nodes step; a curve is chosen where a morph is wanted
     commit();
     return nextId++;
 }

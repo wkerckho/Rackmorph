@@ -3,7 +3,8 @@
 
 namespace ui
 {
-// Automation timeline: 9 rails (DRY at the bottom .. S8 at the top), nodes, curve segments, markers, playhead.
+// Automation timeline: one lane. Each node is a vertical line with a dot; the area up to the next node has the colour of the node's
+// slot. During a transition a curve runs from the top to the bottom: below it the current slot, above it the next one.
 class TimelineView : public juce::Component
 {
 public:
@@ -68,34 +69,18 @@ public:
     }
 
     // ------------------------------------------------------------- geometry ----
-    static constexpr int kToolbarH = 24, kMarkerY = 24, kMarkerH = 14, kRulerY = 38, kRulerH = 14, kCanvasY = 52, kGutter = 32;
+    static constexpr int kToolbarH = 24, kMarkerY = 24, kMarkerH = 14, kRulerY = 38, kRulerH = 14, kCanvasY = 52, kGutter = 6;
     float canvasH() const { return (float) getHeight() - (float) kCanvasY - 4.f; }
-    float railH() const { return canvasH() / 9.f; }
     float canvasW() const { return (float) getWidth() - (float) kGutter - 6.f; }
     double barLen() const { return juce::jmax (1.0, proc.beatsPerBar.load()); }
     double visibleBeats() const { return barLen() * proc.zoomBars; }
     float beatToX (double b) const { return (float) kGutter + (float) ((b - viewStart) / visibleBeats()) * canvasW(); }
     double xToBeat (float x) const { return viewStart + (double) (x - (float) kGutter) / canvasW() * visibleBeats(); }
-    float slotY (int s) const { return (float) kCanvasY + canvasH() - ((float) s + 0.5f) * railH(); }
-    int yToSlot (float y) const { return juce::jlimit (0, 8, (int) std::floor (((float) kCanvasY + canvasH() - y) / railH())); }
     double snapBeat (double b) const { return proc.snapBeats > 0.0 ? std::round (b / proc.snapBeats) * proc.snapBeats : b; }
     void clampView() { viewStart = juce::jmax (0.0, std::floor (viewStart / barLen()) * barLen()); }
 
-    std::vector<juce::Point<float>> segmentPoints (size_t i) const
-    {
-        const auto& a = proc.nodes[i]; const auto& b = proc.nodes[i + 1];
-        const float ax = beatToX (a.beat), bx = beatToX (b.beat), ay = slotY (a.slot), by = slotY (b.slot);
-        std::vector<juce::Point<float>> pts;
-        if (a.transition == 0) { pts = { { ax, ay }, { bx, ay }, { bx, by } }; }
-        else
-            for (int k = 0; k <= 28; ++k)
-            {
-                const float u = (float) k / 28.f;
-                pts.push_back ({ ax + (bx - ax) * u, ay + (by - ay) * rm::shapeCurve (u, a.transition) });
-            }
-        return pts;
-    }
-
+    juce::Rectangle<float> lane() const { return { (float) kGutter, (float) kCanvasY, canvasW(), canvasH() }; }
+    float dotY() const { return (float) kCanvasY + canvasH() * 0.5f; }
     // ------------------------------------------------------------------ paint ---
     void paint (Graphics& g) override
     {
@@ -117,30 +102,96 @@ public:
         g.drawText ("SNAP", getWidth() - 296, 3, 32, 18, juce::Justification::centredRight, false);
         g.drawText ("BARS", getWidth() - 176, 3, 30, 18, juce::Justification::centredRight, false);
 
-        // rails
-        const float cx = (float) kGutter, cw = canvasW(), rh = railH();
-        for (int s = 0; s <= 8; ++s)
+        // lane: Dry until the first node, then one block per node in the colour of its slot
+        const float cx = (float) kGutter, cw = canvasW(), top = (float) kCanvasY, h = canvasH(), bottom = top + h;
+        const auto& nodes = proc.nodes;
+        auto fill = [this] (int s) { return proc.meta[s].colour.withAlpha (s == 0 ? 0.30f : 0.50f); };
+        auto tint = [this] (int s) { return proc.meta[s].colour.interpolatedWith (juce::Colours::white, 0.55f); };
+        auto label = [&] (int s, float x0, float x1)
         {
-            const float y = slotY (s) - rh * 0.5f;
-            g.setColour (s % 2 ? col::surface2.brighter (0.03f) : col::surface2);
-            g.fillRect (cx, y, cw, rh);
-            if (dragging && dragTargetSlot == s) { g.setColour (proc.meta[s].colour.withAlpha (0.22f)); g.fillRect (cx, y, cw, rh); }
-            g.setColour (proc.meta[s].colour.withAlpha (0.9f)); g.setFont (mono (8.f, true));
-            g.drawText (s == 0 ? "DRY" : "S" + juce::String (s), 2, (int) y, kGutter - 4, (int) rh, juce::Justification::centredRight, false);
+            x0 = juce::jmax (x0, cx);
+            if (juce::jmin (x1, cx + cw) - x0 < 28.f) return;
+            g.setColour (col::text); g.setFont (mono (9.f, true));
+            g.drawText (s == 0 ? "DRY" : "S" + juce::String (s), (int) x0 + 6, (int) bottom - 18, 30, 14, juce::Justification::centredLeft, false);
+        };
+
+        g.saveState();
+        g.reduceClipRegion (lane().toNearestInt());
+        g.setColour (col::surface2); g.fillRect (lane());
+        const float firstX = nodes.empty() ? cx + cw : beatToX (nodes.front().beat);
+        if (firstX > cx) { g.setColour (fill (0)); g.fillRect (cx, top, firstX - cx, h); }
+
+        std::vector<juce::Path> curves;
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            const auto& a = nodes[i];
+            const bool last = i + 1 == nodes.size();
+            const float x0 = beatToX (a.beat), x1 = last ? juce::jmax (x0, cx + cw) : beatToX (nodes[i + 1].beat);
+            if (x1 < cx || x0 > cx + cw) continue;
+            if (last || a.transition == 0 || nodes[i + 1].slot == a.slot)
+            {
+                g.setColour (fill (a.slot)); g.fillRect (x0, top, x1 - x0, h);
+                continue;
+            }
+            juce::Path curve, below, above;
+            curve.startNewSubPath (x0, top);
+            for (int k = 1; k <= 48; ++k)
+            {
+                const float u = (float) k / 48.f;
+                curve.lineTo (x0 + (x1 - x0) * u, top + h * rm::shapeCurve (u, a.transition));
+            }
+            below = curve; below.lineTo (x0, bottom); below.closeSubPath();
+            above = curve; above.lineTo (x1, top);    above.closeSubPath();
+            g.setColour (fill (a.slot));            g.fillPath (below);
+            g.setColour (fill (nodes[i + 1].slot)); g.fillPath (above);
+            curves.push_back (curve);
         }
 
-        // grid + ruler
+        // beat and bar lines over the blocks
         const double bl = barLen(), vis = visibleBeats();
+        for (double beat = std::floor (viewStart); beat <= viewStart + vis; beat += 1.0)
+        {
+            const bool isBar = std::fmod (beat, bl) < 1e-6;
+            if (! isBar && proc.zoomBars > 8) continue;
+            g.setColour (juce::Colours::white.withAlpha (isBar ? 0.16f : 0.06f));
+            g.drawVerticalLine ((int) beatToX (beat), top, bottom);
+        }
+        g.setColour (col::text.withAlpha (0.8f));
+        for (auto& c : curves) g.strokePath (c, juce::PathStrokeType (1.5f));
+
+        // labels where the slot changes (and for the block at the left edge of the view)
+        if (firstX > cx) label (0, cx, firstX);
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            const float x0 = beatToX (nodes[i].beat), x1 = i + 1 < nodes.size() ? beatToX (nodes[i + 1].beat) : cx + cw;
+            const bool changes = i == 0 || nodes[i - 1].slot != nodes[i].slot;
+            if (x1 > cx && (changes || x0 <= cx)) label (nodes[i].slot, x0, x1);
+        }
+        g.restoreState();
+
+        // node lines and dots (clipped a little wider, so that a node on the first beat is not cut in half)
+        g.saveState();
+        g.reduceClipRegion (lane().withTrimmedLeft (-(float) kGutter).toNearestInt());
+        for (auto& n : nodes)
+        {
+            const float x = beatToX (n.beat), y = dotY();
+            if (x < cx - 1.f || x > cx + cw + 1.f) continue;
+            g.setColour (tint (n.slot)); g.fillRect (x - 1.f, top, 2.f, h);
+            g.setColour (proc.meta[n.slot].colour); g.fillEllipse (x - 5.5f, y - 5.5f, 11.f, 11.f);
+            g.setColour (n.id == dragNode ? juce::Colours::white : tint (n.slot)); g.drawEllipse (x - 5.5f, y - 5.5f, 11.f, 11.f, 2.f);
+        }
+        g.restoreState();
+
+        // ruler
         const int firstBar = (int) std::floor (viewStart / bl);
         g.setFont (mono (8.f));
         for (double beat = std::floor (viewStart); beat <= viewStart + vis; beat += 1.0)
         {
             const float x = beatToX (beat);
-            if (x < cx || x > cx + cw) continue;
             const bool isBar = std::fmod (beat, bl) < 1e-6;
-            if (! isBar && proc.zoomBars > 8) continue;
+            if (x < cx || x > cx + cw || (! isBar && proc.zoomBars > 8)) continue;
             g.setColour (isBar ? col::border.brighter (0.35f) : col::border.withAlpha (0.5f));
-            g.drawVerticalLine ((int) x, (float) kRulerY + (isBar ? 0.f : 8.f), (float) kCanvasY + canvasH());
+            g.drawVerticalLine ((int) x, (float) kRulerY + (isBar ? 0.f : 8.f), top);
         }
         const int labelEvery = proc.zoomBars >= 32 ? 2 : 1;
         for (int bar = firstBar; bar <= firstBar + proc.zoomBars + 1; ++bar)
@@ -151,35 +202,6 @@ public:
             g.setColour (col::dim);
             g.drawText (juce::String (bar + 1), (int) x + 3, kRulerY, 30, kRulerH, juce::Justification::centredLeft, false);
         }
-
-        // automation curve
-        const auto& nodes = proc.nodes;
-        g.saveState();
-        g.reduceClipRegion (juce::Rectangle<float> (cx, (float) kCanvasY, cw, canvasH()).toNearestInt());
-        auto stroke = [&] (const std::vector<juce::Point<float>>& pts, Colour c)
-        {
-            juce::Path p;
-            for (size_t k = 0; k < pts.size(); ++k) { if (k == 0) p.startNewSubPath (pts[k]); else p.lineTo (pts[k]); }
-            g.setColour (c); g.strokePath (p, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved));
-        };
-        if (nodes.empty())
-            stroke ({ { cx, slotY (0) }, { cx + cw, slotY (0) } }, col::dim);
-        else
-        {
-            stroke ({ { cx, slotY (0) }, { beatToX (nodes[0].beat), slotY (0) }, { beatToX (nodes[0].beat), slotY (nodes[0].slot) } }, col::dim);
-            for (size_t i = 0; i + 1 < nodes.size(); ++i)
-                stroke (segmentPoints (i), proc.meta[nodes[i + 1].slot].colour);
-            stroke ({ { beatToX (nodes.back().beat), slotY (nodes.back().slot) }, { cx + cw, slotY (nodes.back().slot) } },
-                    proc.meta[nodes.back().slot].colour);
-        }
-        for (auto& n : nodes)
-        {
-            const float x = beatToX (n.beat), y = slotY (n.slot);
-            g.setColour (col::bg); g.fillEllipse (x - 5.5f, y - 5.5f, 11.f, 11.f);
-            g.setColour (proc.meta[n.slot].colour); g.fillEllipse (x - 4.f, y - 4.f, 8.f, 8.f);
-            if (n.id == dragNode) { g.setColour (col::text); g.drawEllipse (x - 6.f, y - 6.f, 12.f, 12.f, 1.2f); }
-        }
-        g.restoreState();
 
         // DAW cursor / playhead (drawn outside the canvas clip so its head shows on the ruler)
         {
@@ -215,26 +237,20 @@ public:
     }
 
     // ------------------------------------------------------------------- mouse ---
-    int nodeAt (juce::Point<float> p) const
+    int nodeAt (juce::Point<float> p) const   // a node is grabbed anywhere along its line or by its dot
     {
-        for (int i = (int) proc.nodes.size() - 1; i >= 0; --i)
+        int best = -1; float bestDist = 6.5f;
+        for (auto& n : proc.nodes)
         {
-            const auto& n = proc.nodes[(size_t) i];
-            if (p.getDistanceFrom ({ beatToX (n.beat), slotY (n.slot) }) <= 7.f) return n.id;
+            const float d = std::abs (p.x - beatToX (n.beat));
+            if (d <= bestDist) { best = n.id; bestDist = d; }
         }
-        return -1;
+        return best;
     }
-    int segmentAt (juce::Point<float> p) const   // returns index of the node the segment starts at
+    int segmentAt (juce::Point<float> p) const   // index of the node whose block is under the mouse, if another node follows it
     {
         for (size_t i = 0; i + 1 < proc.nodes.size(); ++i)
-        {
-            auto pts = segmentPoints (i);
-            for (size_t k = 0; k + 1 < pts.size(); ++k)
-            {
-                juce::Point<float> nearest;
-                if (juce::Line<float> (pts[k], pts[k + 1]).getDistanceFromPoint (p, nearest) <= 5.f) return (int) i;
-            }
-        }
+            if (p.x >= beatToX (proc.nodes[i].beat) && p.x < beatToX (proc.nodes[i + 1].beat)) return (int) i;
         return -1;
     }
     int markerAt (juce::Point<float> p) const
@@ -242,7 +258,7 @@ public:
         for (auto& m : proc.markers) if (markerRect (m).contains (p)) return m.id;
         return -1;
     }
-    bool inCanvas (juce::Point<float> p) const { return p.x >= (float) kGutter && p.y >= (float) kCanvasY; }
+    bool inCanvas (juce::Point<float> p) const { return p.y >= (float) kCanvasY; }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -267,17 +283,14 @@ public:
             if (seg >= 0) segmentMenu (proc.nodes[(size_t) seg].id);
             return;
         }
-        if (nid >= 0) { dragNode = nid; dragging = true; dragTargetSlot = yToSlot (p.y); repaint(); }
+        if (nid >= 0) { dragNode = nid; dragging = true; repaint(); }
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (! dragging || dragNode < 0) return;
-        const double beat = juce::jmax (0.0, snapBeat (xToBeat (e.position.x)));
-        dragTargetSlot = yToSlot (e.position.y);
-        proc.moveNode (dragNode, beat, dragTargetSlot);
+        if (! dragging || dragNode < 0 || e.getDistanceFromDragStart() < 3) return;   // a click must not snap a node elsewhere
+        moveKeepSlot (dragNode, juce::jmax (0.0, snapBeat (xToBeat (e.position.x))));
     }
-
     void mouseUp (const juce::MouseEvent&) override { dragging = false; dragNode = -1; repaint(); }
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
@@ -290,7 +303,7 @@ public:
             return;
         }
         if (inCanvas (p) && nodeAt (p) < 0)
-            proc.addNode (snapBeat (xToBeat (p.x)), yToSlot (p.y));
+            proc.addNode (snapBeat (xToBeat (p.x)), proc.selectedSlot);
     }
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
@@ -315,6 +328,10 @@ private:
             else if (r > 10) moveKeepBeat (id, r - 10);
             else if (r == 2) proc.deleteNode (id);
         });
+    }
+    void moveKeepSlot (int id, double beat)
+    {
+        for (auto& n : proc.nodes) if (n.id == id) { proc.moveNode (id, beat, n.slot); return; }
     }
     void moveKeepBeat (int id, int slot)
     {
@@ -369,7 +386,7 @@ private:
     FlatButton markerBtn;
     juce::TextEditor editor;
     double viewStart = 0.0, lastPpq = 0.0;
-    int dragNode = -1, dragTargetSlot = 0, editingMarker = -1;
+    int dragNode = -1, editingMarker = -1;
     bool dragging = false;
 };
 } // namespace ui

@@ -2,27 +2,29 @@
 
 ![The automation timeline with markers, nodes and the playhead](images/07-timeline.png)
 
-The timeline has nine rows: **DRY** at the bottom and slots **S1** to **S8** above it. It follows the host's song position. The text next to the title says which slot is active, or how far the current morph has come.
+The timeline is a single lane that follows the host's song position. Each block has the colour and number of the slot that is playing there. The text next to the title says which slot is active, or how far the current morph has come.
+
+During a transition a curve runs from the top of the lane to the bottom. Below it is the colour of the slot you are leaving, above it the colour of the slot you are moving to, so the height of each colour shows how much of that slot you hear.
 
 ## Nodes
 
-A node says: *at this moment, be this slot*.
+A node says: *from this moment, be this slot*. It is drawn as a vertical line with a dot.
 
 | To | Do this |
 | --- | --- |
-| Add a node | Double-click a row. |
-| Move it in time or to another slot | Drag it. |
-| Assign a slot | Right-click the node and choose. |
-| Delete it | Right-click the node, **Delete Node**. |
-| Choose the transition | Right-click the line between two nodes. |
+| Add a node | Select a slot card, then double-click the lane. |
+| Move it in time | Drag its line or dot. |
+| Assign another slot, or Dry | Right-click its line or dot and choose. |
+| Delete it | Right-click its line or dot, **Delete Node**. |
+| Choose the transition to the next node | Right-click the coloured block after it. |
 
-Before the first node you hear Dry. After the last node its slot stays. To keep a slot unchanged for a while, place two nodes of that slot, one at the start and one where the change begins.
+Before the first node you hear Dry (grey). After the last node its slot stays. With **Step**, a slot simply holds until the next node. To hold a slot and then morph away from it, place two nodes of that slot, one at the start and one where the change begins.
 
 A project can hold 256 nodes.
 
 ## Transitions
 
-A new node starts with **Linear Blend** towards the next one.
+A new node starts with **Step (Instant)**.
 
 | Transition | Behaviour |
 | --- | --- |

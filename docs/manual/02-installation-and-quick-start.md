@@ -32,8 +32,8 @@ For the standalone application, run the same command on `RackMorph.app`.
 3. Click the card of slot **02** to edit it. Press its **speaker button** so that you hear it.
 4. In slot 02, switch the filter mode to **Bandpass** and raise the **Dly A** fader.
 5. Switch **MANUAL SLOT** back to **TIMELINE ON** at the top.
-6. In the timeline, double-click the **S1** row at bar 1, then the **S1** row at bar 3, then the **S2** row at bar 4.
-7. Press play. Slot 1 plays for two bars and then blends into slot 2.
-8. Right-click the line between the last two nodes and try **S-Curve** or **Step (Instant)**.
+6. Click the slot 1 card, then double-click the timeline at bar 1 and at bar 3. Click the slot 2 card and double-click at bar 4.
+7. Press play. Slot 1 plays until bar 4, where it switches to slot 2.
+8. Right-click the block between the last two nodes and try **Linear Blend** or **S-Curve**.
 
 > **Note:** Clicking a slot card selects it for *editing*; it does not change what you hear. Use the speaker button to hear a slot, or let the timeline choose while the transport runs.
