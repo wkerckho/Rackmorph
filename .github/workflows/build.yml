@@ -61,7 +61,7 @@ jobs:
           cp LICENSE THIRD_PARTY.md dist/
           cp build/_deps/juce-src/LICENSE.md dist/licenses/JUCE.md
           cp build/_deps/juce-src/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt dist/licenses/VST3-SDK.txt
-          curl -fsSL https://www.gnu.org/licenses/agpl-3.0.txt -o dist/licenses/AGPL-3.0.txt
+          cp licenses/AGPL-3.0.txt dist/licenses/AGPL-3.0.txt   # kept in the repository: gnu.org is not always reachable
 
       # The macOS bundles are only ad-hoc signed (no Apple developer certificate): users have to clear the quarantine flag.
       - name: Ad-hoc sign (macOS)
